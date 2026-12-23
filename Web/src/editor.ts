@@ -1,17 +1,18 @@
 import {
-  Compartment, EditorSelection, EditorState, StateEffect, StateField,
-  type Range, type Text
+  Compartment, EditorState, StateEffect, StateField,
+  type Extension, type Range, type Text
 } from "@codemirror/state";
 import {
   Decoration, EditorView, keymap, ViewPlugin, WidgetType,
   type DecorationSet, type ViewUpdate
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import { searchKeymap } from "@codemirror/search";
+import { attachTableEditor } from "./table";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
+import { addImageHandle } from "./imageSize";
 
 type Render = (fragment: string) => string;
 type Span = { from: number; to: number };
@@ -52,10 +53,12 @@ const math: MarkdownConfig = {
 
 class FragmentWidget extends WidgetType {
   constructor(readonly source: string, readonly block: boolean,
-              readonly revision: number, readonly render: Render) { super(); }
+              readonly revision: number, readonly render: Render, readonly altEnd?: number,
+              readonly table = false) { super(); }
 
   eq(other: FragmentWidget) {
-    return other.source === this.source && other.block === this.block && other.revision === this.revision;
+    return other.source === this.source && other.block === this.block &&
+      other.revision === this.revision && other.altEnd === this.altEnd && other.table === this.table;
   }
 
   toDOM(view: EditorView) {
@@ -68,12 +71,16 @@ class FragmentWidget extends WidgetType {
     if (!this.block && first?.tagName === "P") el.append(...Array.from(first.childNodes));
     else el.append(template.content);
     if (!el.hasChildNodes()) el.textContent = this.source;
+    if (this.table) attachTableEditor(view, el, this.source);
+    if (this.altEnd !== undefined) addImageHandle(view, el, this.source, this.altEnd);
     el.addEventListener("load", () => view.requestMeasure(), true);
     el.addEventListener("click", event => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey) return;
       event.preventDefault();
       // Use the widget's current position, even after edits earlier in the file.
-      const anchor = view.posAtDOM(el);
+      const offset = this.altEnd !== undefined ? 2 : !this.block && this.source.startsWith("$") ? 1
+        : !this.block && this.source.startsWith("\\(") ? 2 : 0;
+      const anchor = view.posAtDOM(el) + offset;
       view.dispatch({ selection: { anchor }, scrollIntoView: true });
       view.focus();
     });
@@ -146,7 +153,7 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
 
   syntaxTree(state).iterate({
     ...region,
-    enter(ref) {
+    enter(ref): false | void {
       const {from, to, name} = ref;
       if (from === to) return false;
       const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name);
@@ -187,8 +194,13 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
         const block = wholeLine && name !== "InlineMath";
         const inline = (name === "InlineMath" || name === "Image") && start.number === end.number;
         // Retain native viewport layout for very large code listings and tables.
-        if (!editing(from, to) && (block || inline) && to - from <= 65536 && end.number - start.number <= 250) {
-          const widget = new FragmentWidget(doc.sliceString(from, to), block, revision, render);
+        // A caret directly beside inline math or an image is outside the widget.
+        const close = name === "Image" && ref.node.getChild("URL")
+          ? ref.node.getChildren("LinkMark")[1] : undefined;
+        const active = close || name === "InlineMath" ? editing(from + 1, to - 1) : editing(from, to);
+        if (!active && (block || inline) && to - from <= 65536 && end.number - start.number <= 250) {
+          const widget = new FragmentWidget(doc.sliceString(from, to), block, revision, render,
+            close ? close.from - from : undefined, name === "Table");
           ranges.push(Decoration.replace({block, widget}).range(from, to));
         } else if (name === "FencedCode" || name === "CodeBlock" || name === "Table") {
           eachLine(from, to, "sp-fence");
@@ -203,6 +215,7 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
       const tokens = ref.node.getChildren(name === "InlineCode" ? "CodeMark" :
         name === "Strikethrough" ? "StrikethroughMark" :
         name === "Link" || name === "Autolink" ? "LinkMark" : "EmphasisMark");
+      if (name === "Link" && tokens.length < 4 && !ref.node.getChild("LinkLabel")) return;
       if (tokens.length >= 2) {
         const [open, close] = tokens;
         marker(from, open.to, show);
@@ -287,27 +300,6 @@ function liveLayer(render: Render) {
   ];
 }
 
-function wrap(open: string, close = open) {
-  return (view: EditorView) => {
-    if (view.composing) return false;
-    const {state} = view;
-    const edit = state.changeByRange(range => {
-      const {from, to} = range;
-      const remove = from >= open.length && to + close.length <= state.doc.length &&
-        state.sliceDoc(from - open.length, from) === open && state.sliceDoc(to, to + close.length) === close;
-      const text = state.sliceDoc(from, to);
-      const start = from + (remove ? -open.length : open.length);
-      return {
-        changes: remove ? {from: start, to: to + close.length, insert: text} :
-          {from, to, insert: open + text + close},
-        range: EditorSelection.range(start, start + text.length)
-      };
-    });
-    view.dispatch(edit, {scrollIntoView: true, userEvent: "input.format"});
-    return true;
-  };
-}
-
 // Keep Markdown's emphasis, heading and link styles identical across appearances.
 const source = [
   EditorView.editorAttributes.of({class: "sp-source"}),
@@ -322,7 +314,8 @@ const source = [
 ];
 
 export function createEditor(parent: HTMLElement, initial: string,
-                             onChange: (changes: Edit[]) => void, renderBlock: Render) {
+                             onChange: (changes: Edit[]) => void, renderBlock: Render,
+                             tools: Extension) {
   const mode = new Compartment();
   const appearance = new Compartment();
   const live = liveLayer(renderBlock);
@@ -337,7 +330,8 @@ export function createEditor(parent: HTMLElement, initial: string,
     const anchor = isLive ? (/^#{1,6}[ \t]/.exec(doc)?.[0].length ?? 0) : 0;
     return EditorState.create({doc, selection: {anchor}, extensions: [
       markdown({base: markdownLanguage, extensions: math, completeHTMLTags: false}),
-      history(), EditorView.lineWrapping, mode.of(isLive ? live : source),
+      history(), tools, EditorView.lineWrapping, mode.of(isLive ? live : source),
+      EditorView.scrollMargins.of(() => ({bottom: 48})),
       appearance.of(EditorView.darkTheme.of(dark)),
       EditorView.domEventObservers({
         compositionend(_, editor) {
@@ -346,11 +340,7 @@ export function createEditor(parent: HTMLElement, initial: string,
         }
       }),
       EditorView.contentAttributes.of({spellcheck: "false", "aria-label": "Markdown 编辑区"}),
-      keymap.of([
-        {key: "Mod-b", run: wrap("**")}, {key: "Mod-i", run: wrap("*")},
-        {key: "Mod-k", run: wrap("[", "]()")},
-        ...historyKeymap, ...searchKeymap, ...defaultKeymap, indentWithTab
-      ]),
+      keymap.of([...historyKeymap, ...defaultKeymap, indentWithTab]),
       EditorView.updateListener.of(update => {
         if (!update.docChanged) return;
         // Old-document UTF-16 offsets, ascending; the native mirror applies
@@ -364,16 +354,21 @@ export function createEditor(parent: HTMLElement, initial: string,
     ]});
   }
   const view = new EditorView({state: makeState(initial), parent});
+  function targetLine(line: number) {
+    const {doc} = view.state;
+    return doc.line(Math.max(1, Math.min(doc.lines, Math.trunc(line) || 1)));
+  }
   return {
     view,
     setDark(on: boolean) {
       dark = on;
       syncAppearance();
     },
-    setLive(on: boolean) {
+    setLive(on: boolean, preserveScroll = true) {
       if (on === isLive) return;
       isLive = on;
-      view.dispatch({effects: [mode.reconfigure(on ? live : source), view.scrollSnapshot()]});
+      const change = mode.reconfigure(on ? live : source);
+      view.dispatch({effects: preserveScroll ? [change, view.scrollSnapshot()] : change});
     },
     replace(text: string) {
       view.setState(makeState(text));
@@ -381,9 +376,18 @@ export function createEditor(parent: HTMLElement, initial: string,
     },
     refresh() { if (isLive) view.dispatch({effects: refresh.of(null)}); },
     goToLine(line: number) {
-      const {doc} = view.state;
-      const pos = doc.line(Math.max(1, Math.min(doc.lines, Math.trunc(line) || 1))).from;
+      const pos = targetLine(line).from;
       view.dispatch({effects: EditorView.scrollIntoView(pos, {y: "start", yMargin: 0})});
+    },
+    jumpToLine(line: number) {
+      const target = targetLine(line);
+      const prefix = /^ {0,3}#{1,6}(?:[ \t]+|$)/.exec(target.text);
+      const anchor = target.from + (prefix?.[0].length ?? 0);
+      view.dispatch({
+        selection: {anchor},
+        effects: EditorView.scrollIntoView(anchor, {y: "start", yMargin: 0})
+      });
+      view.focus();
     },
     firstLine() {
       const y = Math.max(0, view.scrollDOM.scrollTop - view.documentPadding.top);

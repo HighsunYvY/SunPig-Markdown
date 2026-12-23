@@ -28,12 +28,30 @@ enum WritingMode: String, CaseIterable {
 }
 
 @MainActor
-private final class Messages: NSObject, WKScriptMessageHandler {
+private final class Messages: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     weak var receiver: EditorSession?
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.scheme == "sunpig",
               let body = message.body as? [String:Any], let kind = body["kind"] as? String else { return }
         receiver?.receive(kind, body["payload"])
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
+              let receiver, message.webView === receiver.webView, let encoded = message.body as? String,
+              encoded.utf8.count <= 4 * (LocalResources.maxImageBytes / 3) else {
+            replyHandler(nil, "无法接收图片，请检查文件大小。")
+            return
+        }
+        Task {
+            do {
+                let path = try await receiver.importImage(encoded)
+                replyHandler(path, nil)
+            } catch {
+                replyHandler(nil, error.localizedDescription)
+            }
+        }
     }
 }
 
@@ -41,15 +59,24 @@ private final class Messages: NSObject, WKScriptMessageHandler {
 final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     weak var document: MarkdownDocument?
     let resources = LocalResources()
-    let webView: WKWebView
+    let webView: WritingWebView
     @Published var headings: [OutlineEntry] = []
     @Published var currentLine = 1
     @Published var showIndex = false
+    @Published var showStats = false
+    @Published private(set) var stats: WritingStats?
+    @Published private(set) var selectionStats: WritingStats?
+    @Published private(set) var tableEditing = false
+    private var auxiliaryFocus = false
+    var canEdit: Bool { ready && !tableEditing && !auxiliaryFocus && mode != .read && mode != .pdf }
     @Published var mode: WritingMode = .live
     @Published var paper = true
     @Published var ready = false
     @Published var errorText: String?
     @Published var preview: PDFDocument?
+    @Published private(set) var importingImages = false
+    private var deferredActions: [() -> Void] = []
+    private var requestedMode: WritingMode?
     private var pdfData: Data?
     private var exporting = false
     private var printing: Task<Void, Never>?
@@ -62,20 +89,70 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         let handler = Messages()
         config.userContentController.add(handler, name: "documentBridge")
+        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "imageBridge")
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig")
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig-asset")
-        webView = WKWebView(frame: .zero, configuration: config)
+        let surface = WritingWebView(frame: .zero, configuration: config)
+        webView = surface
         super.init()
-        resources.documentFolder = document.fileURL?.deletingLastPathComponent()
+        surface.editor = self
+        resources.documentFolder = document.imageFolder
         handler.receiver = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
     }
 
+    fileprivate func importImage(_ encoded: String) async throws -> String {
+        guard let document, ready, mode != .read, mode != .pdf else { throw CocoaError(.userCancelled) }
+        let folder = try document.prepareImageFolder()
+        resources.documentFolder = folder
+        let path = try await Task.detached(priority: .userInitiated) {
+            guard let data = Data(base64Encoded: encoded) else { throw CocoaError(.fileReadCorruptFile) }
+            return try LocalResources.storeImage(data, in: folder)
+        }.value
+        // Saving an untitled document can finish while ImageIO is decoding.
+        if let destination = document.imageFolder, folder != destination {
+            try LocalResources.copyImage(path, from: folder, to: destination)
+            resources.documentFolder = destination
+        }
+        document.rememberImage(path, in: document.imageFolder ?? folder)
+        return path
+    }
+
+    // The Web process reports completion only after sending the Markdown edits.
+    func afterImageImport(_ action: @escaping () -> Void) {
+        if importingImages { deferredActions.append(action) }
+        else { action() }
+    }
+
+    private func finishImageImport() {
+        importingImages = false
+        let actions = deferredActions
+        deferredActions.removeAll()
+        if let next = requestedMode, errorText == nil { switchTo(next) }
+        else { exporting = false }
+        requestedMode = nil
+        for action in actions { action() }
+    }
+
+    func refreshImageFolder() {
+        let folder = document?.imageFolder
+        guard resources.documentFolder != folder else { return }
+        resources.documentFolder = folder
+        guard ready else { return }
+        call("window.sunpig.refreshImages()")
+        if mode == .pdf { switchTo(.pdf) }
+    }
+
     func start() {
         errorText = nil
         ready = false
+        tableEditing = false
+        auxiliaryFocus = false
+        stats = nil
+        selectionStats = nil
+        toolbarChanged?()
         webView.load(URLRequest(url: URL(string: "sunpig://app/index.html")!))
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
             guard let self, !ready, errorText == nil else { return }
@@ -100,11 +177,21 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func command(_ name: String) {
+        guard ready, !tableEditing else { return }
+        if EditingMenu.searches.contains(name) {
+            if mode == .read || mode == .pdf { switchTo(.source) }
+        } else if !canEdit { return }
         call("window.sunpig.command(action)", ["action":name])
     }
 
     func switchTo(_ next: WritingMode) {
-        guard ready else { return }
+        guard ready, !tableEditing else { return }
+        if next == .pdf { showStats = false; showIndex = false }
+        if importingImages && (next == .read || next == .pdf) {
+            requestedMode = next
+            return
+        }
+        requestedMode = nil
         printing?.cancel()
         mode = next
         if next != .pdf { exporting = false }
@@ -117,6 +204,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func jump(_ line: Int, remember: Bool = true) {
+        guard !tableEditing, mode != .pdf else { return }
         if remember && currentLine != line {
             backStack.append(currentLine)
             if backStack.count > 100 { backStack.remove(at: 1) }
@@ -135,6 +223,30 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         case "ready":
             ready = true
             reload()
+        case "editorContext":
+            webView.editorContext = payload as? Bool == true
+            if webView.editorContext && auxiliaryFocus {
+                auxiliaryFocus = false
+                toolbarChanged?()
+            }
+        case "auxiliaryFocus":
+            auxiliaryFocus = payload as? Bool == true
+            toolbarChanged?()
+        case "tableEditing":
+            tableEditing = payload as? Bool == true
+            if tableEditing {
+                showStats = false
+                showIndex = false
+            }
+            toolbarChanged?()
+        case "stats":
+            if let value = WritingStats(payload), stats != value { stats = value }
+        case "selectionStats":
+            let value = WritingStats(payload)
+            if selectionStats != value { selectionStats = value }
+        case "imageImport":
+            if payload as? Bool == true { importingImages = true }
+            else { finishImageImport() }
         case "changes":
             guard let edits = payload as? [[String:Any]], document?.apply(edits) == true else {
                 errorText = "文本同步异常。请保留当前窗口，先拷贝修改内容。"
@@ -200,10 +312,14 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         start()
+        if importingImages {
+            errorText = "编辑器重新加载，图片导入已中断。请检查文档内容。"
+            finishImageImport()
+        }
     }
 
     func exportPDF() {
-        guard ready, let window = webView.window else { return }
+        guard ready, !tableEditing, let window = webView.window else { return }
         guard let pdfData else {
             exporting = true
             if mode != .pdf || errorText != nil { switchTo(.pdf) }

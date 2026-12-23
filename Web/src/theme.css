@@ -12,6 +12,7 @@
   --link: #101828;
   --hover: #0165cf;
   --caret: #1478f0;
+  --accent:#0069d9;
   --marker: #8b8b8b;
   --quote: #cdcdcd;
   --rule: #ccc;
@@ -39,6 +40,7 @@
     --link: #c3dcff;
     --hover: #80bcff;
     --caret: #77b7ff;
+    --accent:#8ac2ff;
     --marker: #aaa;
     --quote: #595959;
     --rule: #515151;
@@ -61,6 +63,30 @@
 }
 * { box-sizing:border-box }
 body { overflow:hidden; margin:0 }
+.sp-glass {
+  color:var(--ink);font:400 13px/1.45 var(--sans);letter-spacing:normal;
+  background:color-mix(in srgb,var(--surface) 96%,transparent);
+  -webkit-backdrop-filter:blur(22px) saturate(160%);backdrop-filter:blur(22px) saturate(160%);
+  border:1px solid var(--hair);border-radius:14px;
+  box-shadow:0 5px 22px #0002,0 1px 3px #0001,inset 0 1px 0 #ffffff38;
+}
+.sp-tool,.sp-action {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;flex-shrink:0;
+  color:var(--ink);font:500 13px/1 var(--sans);white-space:nowrap;
+  border:0;border-radius:8px;appearance:none;cursor:default;user-select:none;
+  height:28px;padding:0 11px;background:color-mix(in srgb,currentColor 7%,transparent);
+}
+.sp-tool {width:28px;padding:0;background:none}
+.sp-tool svg {display:block;flex:none}
+:is(.sp-tool,.sp-action):enabled:hover {background:color-mix(in srgb,currentColor 10%,transparent)}
+:is(.sp-tool,.sp-action):enabled:active {background:color-mix(in srgb,currentColor 17%,transparent)}
+.sp-tool[aria-pressed=true] {color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
+.sp-action.primary {background:#0069d9;color:white}
+.sp-action.primary:enabled:hover {background:#005fc5}
+:is(.sp-tool,.sp-action):focus-visible {outline:2px solid var(--caret);outline-offset:1px}
+:is(.sp-tool,.sp-action):disabled {opacity:.42}
+.sp-divider {width:1px;height:16px;flex:none;background:var(--hair);margin-inline:4px}
+@media (prefers-reduced-transparency:reduce) { .sp-glass {background:var(--surface)} }
 .paper { --column: 174mm }
 #workspace {display:flex;height:100vh}
 #reader,#editor {height:100%;min-width:0;flex:1}
@@ -124,6 +150,33 @@ body { overflow:hidden; margin:0 }
 .prose :is(th,td) {padding:8px 9px;border-bottom:1px solid var(--hair);vertical-align:top;overflow-wrap:anywhere}
 .prose th {color:var(--ink);font-weight:550;text-align:left;border-color:var(--rule)}
 .prose img,.sp-inline-widget img {max-width:100%;height:auto;border-radius:9px;vertical-align:middle}
+.sp-image {display:inline-block;position:relative;max-width:100%;vertical-align:middle}
+.sp-image img {display:block;user-select:none;-webkit-user-drag:none}
+.sp-image-handle,.sp-image-width {
+  position:absolute;right:4px;display:grid;place-items:center;box-sizing:border-box;
+  color:var(--ink);background:color-mix(in srgb,var(--surface) 74%,transparent);
+  -webkit-backdrop-filter:blur(15px) saturate(160%);backdrop-filter:blur(15px) saturate(160%);
+  box-shadow:0 1px 5px #0002,inset 0 0 0 1px #ffffff47;
+  opacity:0;transition:opacity .15s ease-out;user-select:none;pointer-events:none;
+}
+.sp-image-handle {
+  bottom:4px;width:24px;height:24px;padding:0;border:0;border-radius:50%;
+  appearance:none;cursor:nwse-resize;touch-action:none;
+}
+.sp-image-handle::before {
+  content:"";width:8px;height:8px;border:2px solid currentColor;
+  border-top:0;border-left:0;border-bottom-right-radius:3px;
+}
+.sp-image-width {
+  bottom:33px;padding:2px 8px;border-radius:7px;white-space:nowrap;
+  font:500 13px/20px var(--sans);font-variant-numeric:tabular-nums;
+}
+.sp-image:is(:hover,:focus-within,.resizing) .sp-image-handle {opacity:1;pointer-events:auto}
+.sp-image-handle:focus-visible {outline:2px solid var(--caret)}
+.sp-image.resizing .sp-image-width {opacity:1}
+@media (prefers-reduced-motion:reduce) {
+  .sp-image-handle,.sp-image-width {transition:none}
+}
 .prose .math-block,.sp-block {overflow-x:auto}
 .sp-block {white-space:normal}
 .prose>:first-child,.sp-block>:first-child {margin-top:0}
@@ -147,4 +200,12 @@ body { overflow:hidden; margin:0 }
   .prose p {orphans:2;widows:2}
   .prose img {max-height:245mm;object-fit:contain}
   .prose thead {display:table-header-group}
+}
+.sp-format:not([hidden]) {
+  position:fixed;z-index:20;display:flex;align-items:center;padding:4px;
+  border-radius:13px;user-select:none;
+}
+.sp-format [data-action=bold] svg {stroke-width:2.4}
+@media (max-width:570px) {
+  [data-mode=split] .sp-format .sp-tool {width:24px}
 }

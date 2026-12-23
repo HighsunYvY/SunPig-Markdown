@@ -42,14 +42,20 @@ final class Application: NSObject, NSApplicationDelegate {
         file.addItem(.separator())
         file.addItem(withTitle: "导出 PDF…", action: #selector(WriterWindow.exportPDF(_:)), keyEquivalent: "E")
         let edit = menu("编辑")
+        for (label, command, key) in [("撤销", "undo", "z"), ("重做", "redo", "Z")] {
+            let item = edit.addItem(withTitle: label, action: #selector(WriterWindow.performHistory(_:)), keyEquivalent: key)
+            item.representedObject = command
+        }
         for (label, command, key) in [
-            ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"),
+            ("剪切", "cut:", "x"),
             ("拷贝", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")
         ] {
             edit.addItem(withTitle: label, action: NSSelectorFromString(command), keyEquivalent: key)
         }
         edit.addItem(.separator())
-        edit.addItem(withTitle: "在编辑器中查找…", action: #selector(WriterWindow.findText(_:)), keyEquivalent: "f")
+        EditingMenu.search(edit)
+        EditingMenu.insert(menu("插入"))
+        EditingMenu.format(menu("格式"))
         let view = menu("显示")
         for (i, mode) in WritingMode.allCases.enumerated() {
             view.addItem(withTitle: mode.title, action: #selector(WriterWindow.choose(_:)),
@@ -58,6 +64,7 @@ final class Application: NSObject, NSApplicationDelegate {
         view.addItem(.separator())
         view.addItem(withTitle: "章节索引", action: #selector(WriterWindow.showOutline(_:)), keyEquivalent: "O")
         view.addItem(withTitle: "返回上一处", action: #selector(WriterWindow.goBack(_:)), keyEquivalent: "[")
+        view.addItem(withTitle: "字数统计", action: #selector(WriterWindow.showStatistics(_:)), keyEquivalent: "I")
         view.addItem(withTitle: "切换纸张宽度", action: #selector(WriterWindow.togglePaper(_:)), keyEquivalent: "P")
         view.addItem(withTitle: "外观", action: nil, keyEquivalent: "").submenu = AppearanceSettings.shared.makeMenu()
         view.addItem(.separator())

@@ -8,6 +8,21 @@ import WebKit
 @MainActor
 final class LocalResources: NSObject, WKURLSchemeHandler {
     var documentFolder: URL?
+    nonisolated static let maxImageBytes = 24 * 1024 * 1024
+    private nonisolated static let imageExtensions = ["png", "jpg", "gif", "webp", "heic", "avif"]
+
+    private enum ImageError: String, LocalizedError {
+        case invalid = "图片已损坏或格式不受支持。"
+        case size = "单张图片不能超过 24 MiB。"
+        case pixels = "图片首帧不能超过 4800 万像素。"
+        case conversion = "无法将 TIFF 图片转换为 PNG。"
+        case directory = "无法打开文档旁的 images 文件夹，请检查路径和权限。"
+        case read = "无法读取原图片，请检查图片路径和权限。"
+        case conflict = "目标文件夹中存在同名图片，无法确认内容一致。"
+        case write = "无法保存图片，请检查文件夹写入权限和磁盘空间。"
+
+        var errorDescription: String? { rawValue }
+    }
 
     private struct Resource: Sendable {
         let data: Data
@@ -87,25 +102,103 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             return Resource(data: bytes, contentType: type)
 
         case ("sunpig-asset", "local"):
-            guard let root = documentFolder, root.isFileURL,
-                  ["png", "jpg", "jpeg", "gif", "webp", "heic", "avif"].contains(ext),
+            guard let root = documentFolder, root.isFileURL, ext == "jpeg" || imageExtensions.contains(ext),
                   let expected = UTType(filenameExtension: ext), let mime = expected.preferredMIMEType else {
                 throw URLError(.noPermissionsToReadFile)
             }
             let bytes = try readFile(root, path: path)
             try Task.checkCancellation()
-            guard let image = CGImageSourceCreateWithData(bytes as CFData, nil),
-                  CGImageSourceGetType(image) as String? == expected.identifier,
-                  let props = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
-                  let w = props[kCGImagePropertyPixelWidth] as? Int, w > 0,
-                  let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0,
-                  w <= 48_000_000 / h else {
-                throw URLError(.cannotDecodeContentData)
-            }
+            _ = try checkedImage(bytes, expected: expected)
             return Resource(data: bytes, contentType: mime)
         default:
             throw URLError(.unsupportedURL)
         }
+    }
+
+    private nonisolated static func checkedImage(_ data: Data, expected: UTType? = nil) throws
+        -> (source: CGImageSource, ext: String) {
+        guard data.count <= maxImageBytes else { throw ImageError.size }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let id = CGImageSourceGetType(source) as String?,
+              expected == nil || expected?.identifier == id,
+              let ext = (imageExtensions + ["tiff"]).first(where: { UTType(filenameExtension: $0)?.identifier == id }),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int, w > 0,
+              let h = props[kCGImagePropertyPixelHeight] as? Int, h > 0 else { throw ImageError.invalid }
+        guard w <= 48_000_000 / h else { throw ImageError.pixels }
+        return (source, ext)
+    }
+
+    nonisolated static func storeImage(_ data: Data, in folder: URL) throws -> String {
+        try Task.checkCancellation()
+        let (source, ext) = try checkedImage(data)
+        // Decode once on import. Previews and later copies only inspect metadata.
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard CGImageSourceCreateImageAtIndex(source, 0, options) != nil,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw ImageError.invalid }
+        var bytes = data
+        if ext == "tiff" {
+            let png = NSMutableData()
+            guard let output = CGImageDestinationCreateWithData(png as CFMutableData, UTType.png.identifier as CFString, 1, nil)
+            else { throw ImageError.conversion }
+            CGImageDestinationAddImageFromSource(output, source, 0, nil)
+            guard CGImageDestinationFinalize(output) else { throw ImageError.conversion }
+            guard png.length <= maxImageBytes else { throw ImageError.size }
+            bytes = png as Data
+        }
+
+        let name = UUID().uuidString.lowercased() + "." + (ext == "tiff" ? "png" : ext)
+        try writeImage(bytes, named: name, in: folder)
+        return "images/" + name
+    }
+
+    nonisolated static func copyImage(_ relativePath: String, from folder: URL, to destination: URL) throws {
+        let ext = (relativePath as NSString).pathExtension
+        let name = String(relativePath.dropFirst("images/".count))
+        guard folder.isFileURL, relativePath == "images/" + name,
+              let id = UUID(uuidString: String(name.prefix(36))),
+              name == id.uuidString.lowercased() + "." + ext,
+              imageExtensions.contains(ext), let type = UTType(filenameExtension: ext) else { throw ImageError.read }
+        let bytes: Data
+        do { bytes = try readFile(folder, path: relativePath) }
+        catch { throw ImageError.read }
+        _ = try checkedImage(bytes, expected: type)
+        try writeImage(bytes, named: name, in: destination, allowIdentical: true)
+    }
+
+    private nonisolated static func writeImage(_ bytes: Data, named name: String, in folder: URL,
+                                                allowIdentical: Bool = false) throws {
+        try Task.checkCancellation()
+        guard folder.isFileURL else { throw ImageError.directory }
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
+        let root = Darwin.open(folder.path, flags)
+        guard root >= 0 else { throw ImageError.directory }
+        defer { Darwin.close(root) }
+        let created = mkdirat(root, "images", 0o755) == 0
+        guard created || errno == EEXIST else { throw ImageError.directory }
+        var saved = false
+        defer { if created && !saved { unlinkat(root, "images", AT_REMOVEDIR) } }
+        let directory = Darwin.openat(root, "images", flags)
+        guard directory >= 0 else { throw ImageError.directory }
+        defer { Darwin.close(directory) }
+
+        let fd = Darwin.openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW_ANY, 0o644)
+        if fd < 0 && errno == EEXIST && allowIdentical {
+            guard (try? readFile(in: directory, path: name)) == bytes else { throw ImageError.conflict }
+            return
+        }
+        guard fd >= 0 else { throw ImageError.write }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { if !saved { unlinkat(directory, name, 0) } }
+        do {
+            try file.write(contentsOf: bytes)
+            try file.close()
+        } catch {
+            try? file.close()
+            throw ImageError.write
+        }
+        try Task.checkCancellation()
+        saved = true
     }
 
     private nonisolated static func readFile(_ folder: URL, path: String) throws -> Data {
@@ -114,14 +207,17 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
         let directory = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard directory >= 0 else { throw URLError(.noPermissionsToReadFile) }
         defer { Darwin.close(directory) }
+        return try readFile(in: directory, path: path)
+    }
 
+    private nonisolated static func readFile(in directory: Int32, path: String) throws -> Data {
         let fd = Darwin.openat(directory, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
         guard fd >= 0 else { throw URLError(.fileDoesNotExist) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_size > 0, info.st_size <= 24 * 1024 * 1024 else {
+              info.st_size > 0, info.st_size <= maxImageBytes else {
             throw URLError(.cannotOpenFile)
         }
         let size = Int(info.st_size)

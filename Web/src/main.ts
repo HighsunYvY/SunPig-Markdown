@@ -1,7 +1,13 @@
 import { createEditor } from "./editor";
-import { renderBlock, renderDocument, extractHeadings, warmCode } from "./render";
+import { imageInput } from "./imageInput";
+import { renderBlock, renderDocument, extractHeadings, warmCode, writingStats, plainStats } from "./render";
+import { insertTable } from "./table";
+import { insertFormula, formulaPreview } from "./formula";
+import { formatting, formatText } from "./format";
+import { documentSearch, showSearch, stepSearch } from "./search";
+import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
+import { closeSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { pages } from "./pagination";
 
 type Mode = "live" | "source" | "split" | "read" | "pdf";
@@ -16,6 +22,7 @@ const reader = document.getElementById("reader")!;
 const article = reader.querySelector("article")!;
 let mode: Mode = "live", stamp = 0, refreshFrame = 0, scanTimer = 0, positionFrame = 0;
 let lastLine = 1, lastIndex = "", renderedDoc: unknown = null;
+let selectionTimer = 0;
 let anchors: {line:number; top:number}[] = [];
 const showReader = () => mode === "read" || mode === "split" || mode === "pdf";
 
@@ -35,8 +42,72 @@ const ed = createEditor(parent, "", changes => {
   ++stamp;
   clearTimeout(scanTimer);
   scanTimer = window.setTimeout(indexAndRefresh, 300);
-}, fragment);
+}, fragment, [
+  imageInput(failure, active => send("imageImport", active)),
+  documentSearch, formatting, formulaPreview,
+  EditorView.updateListener.of(update => {
+    if (update.selectionSet || update.docChanged) scheduleSelection();
+    if (searchPanelOpen(update.startState) !== searchPanelOpen(update.state)) {
+      // Search includes links, hidden delimiters and the contents of widgets.
+      queueMicrotask(() => syncLiveMode(false));
+    }
+  })
+]);
 const view = ed.view;
+window.addEventListener("tableEditing", e => send("tableEditing", (e as CustomEvent).detail));
+
+function syncLiveMode(preserveScroll = true) {
+  ed.setLive(mode !== "source" && mode !== "split" && !searchPanelOpen(view.state), preserveScroll);
+}
+
+let auxiliaryFocus = false;
+function outsideEditor() {
+  const selection = document.getSelection();
+  return !!document.activeElement?.closest(".sp-search") ||
+    mode === "split" && (reader.contains(document.activeElement) ||
+      !!selection?.anchorNode && article.contains(selection.anchorNode) && !view.hasFocus);
+}
+function updateTarget() {
+  const outside = outsideEditor();
+  if (outside !== auxiliaryFocus) send("auxiliaryFocus", auxiliaryFocus = outside);
+}
+document.addEventListener("focusin", updateTarget);
+document.addEventListener("focusout", () => queueMicrotask(updateTarget));
+// WebKit can start opening the native menu before selectionchange runs.
+document.addEventListener("contextmenu", event => {
+  if (event.isTrusted) send("editorContext", view.contentDOM.contains(event.target as Node));
+}, true);
+
+function scheduleSelection() {
+  clearTimeout(selectionTimer);
+  selectionTimer = window.setTimeout(() => {
+    const selection = document.getSelection();
+    if (showReader() && selection?.rangeCount && article.contains(selection.anchorNode) &&
+        article.contains(selection.focusNode)) {
+      // Exclude the two alternative representations of each KaTeX formula.
+      const range = selection.getRangeAt(0);
+      const root = range.commonAncestorContainer;
+      const ignore = "pre,.math-inline,.math-block,.image-placeholder,[data-autolink]";
+      if (selection.isCollapsed) return send("selectionStats", null);
+      if ((root instanceof Element ? root : root.parentElement)?.closest(ignore))
+        return send("selectionStats", plainStats(""));
+      const fragment = range.cloneContents();
+      fragment.querySelectorAll(ignore + ",img").forEach(el => el.replaceWith(" "));
+      fragment.querySelectorAll("p,br,td,th,li,h1,h2,h3,h4,h5,h6").forEach(el => el.after(" "));
+      send("selectionStats", plainStats(fragment.textContent ?? ""));
+      return;
+    }
+    const ranges = view.state.selection.ranges.filter(range => !range.empty);
+    if (mode === "read" || mode === "pdf" || !ranges.length) send("selectionStats", null);
+    else {
+      const text = ranges.map(r => view.state.sliceDoc(r.from, r.to)).join("\n");
+      send("selectionStats", writingStats(text, text.length !== view.state.doc.length));
+    }
+  }, 100);
+}
+document.addEventListener("selectionchange", () => {
+  if (showReader()) { updateTarget(); scheduleSelection(); }
+});
 // WebKit receives the effective appearance of the native document window.
 const appearance = window.matchMedia("(prefers-color-scheme: dark)");
 ed.setDark(appearance.matches);
@@ -47,7 +118,9 @@ function indexAndRefresh() {
     scanTimer = window.setTimeout(indexAndRefresh, 150);
     return;
   }
-  const headings = extractHeadings(view.state.doc.toString());
+  const text = view.state.doc.toString();
+  const headings = extractHeadings(text);
+  send("stats", writingStats(text));
   const index = JSON.stringify(headings);
   if (lastIndex !== index) {
     lastIndex = index;
@@ -114,7 +187,7 @@ async function drawReader(line:number) {
   }
 }
 function go(line:number) {
-  if(mode !== "read" && mode !== "pdf") ed.goToLine(line);
+  if(mode !== "read" && mode !== "pdf") ed.jumpToLine(line);
   if(showReader()) moveReader(line);
   lastLine=line;
   send("position",line);
@@ -123,16 +196,19 @@ function switchMode(to:Mode, paper:boolean) {
   const line = mode==="pdf" ? lastLine : visibleLine();
   ++stamp;
   mode = to;
+  if ((to === "read" || to === "pdf") && searchPanelOpen(view.state)) closeSearchPanel(view);
   document.documentElement.dataset.mode=to;
   window.scrollTo(0,0);
   document.body.classList.toggle("paper",paper);
-  ed.setLive(to !== "source" && to !== "split");
+  syncLiveMode();
   view.requestMeasure();
   if (to === "live" || to === "source" || to === "split") {
-    view.focus();
+    if (!document.activeElement?.closest(".sp-search")) view.focus();
     if (line <= 1) view.scrollDOM.scrollTop = 0;
     else ed.goToLine(line);
   } else view.contentDOM.blur();
+  updateTarget();
+  scheduleSelection();
   if (showReader()) void drawReader(line).catch(failure);
   else if(renderedDoc) {
     article.replaceChildren();
@@ -143,18 +219,35 @@ function switchMode(to:Mode, paper:boolean) {
 function load(text:string) {
   ++stamp;
   lastLine=1;
+  lastIndex="";
   renderedDoc=null;
   ed.replace(text);
+  syncLiveMode();
+  scheduleSelection();
   if (mode === "live" || mode === "source" || mode === "split") view.focus();
   clearTimeout(scanTimer);
   indexAndRefresh();
   if (mode==="read"||mode==="pdf") void drawReader(1).catch(failure);
 }
+function refreshImages() {
+  renderedDoc = null;
+  ed.refresh();
+  if (mode === "read" || mode === "split") void drawReader(visibleLine()).catch(failure);
+}
 function command(action:string) {
-  if (mode === "read" || mode === "pdf") return;
-  if(action==="find") openSearchPanel(view);
-  else if (action==="undo") undo(view);
-  else if (action==="redo") redo(view);
+  if (mode === "read" || mode === "pdf" || document.querySelector("dialog:modal")) return;
+  switch (action) {
+    case "find": case "replace": return showSearch(view, action === "replace");
+    case "next": case "previous": return stepSearch(view, action === "previous");
+  }
+  if (outsideEditor() || view.compositionStarted) return;
+  if (action === "undo") { undo(view); return; }
+  if (action === "redo") { redo(view); return; }
+  if (searchPanelOpen(view.state)) closeSearchPanel(view);
+  view.focus();
+  if (action === "table") insertTable(view);
+  else if (action === "formula" || action === "displayFormula") insertFormula(view, action === "displayFormula");
+  else formatText(view, action);
 }
 document.addEventListener("click",e=>{
   const link=(e.target as HTMLElement)?.closest("a[href]");
@@ -169,5 +262,5 @@ document.addEventListener("click",e=>{
     if(node?.dataset.line) go(Number(node.dataset.line));
   }
 });
-Object.assign(window,{sunpig:{load,switchMode,go,command}});
+Object.assign(window,{sunpig:{load,switchMode,go,command,refreshImages}});
 send("ready");

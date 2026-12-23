@@ -32,7 +32,12 @@ bundle: web native
 	cp LICENSE "$(CONTENTS)/Resources/"
 	if [[ -f Resources/AppIcon.icns ]]; then cp Resources/AppIcon.icns "$(CONTENTS)/Resources/"; fi
 	node Scripts/notices.mjs > "$(CONTENTS)/Resources/ThirdPartyNotices.txt"
-	codesign --force --sign - "$(APP)"
+	# Sign outside synced folders, where Finder metadata can reappear during signing.
+	@set -e; stage=$$(mktemp -d); trap 'rm -r "$$stage"' EXIT; \
+		ditto --norsrc --noextattr "$(APP)" "$$stage/SunPig Markdown.app"; \
+		codesign --force --sign - "$$stage/SunPig Markdown.app"; \
+		codesign --verify --strict "$$stage/SunPig Markdown.app"; \
+		ditto --norsrc --noextattr "$$stage/SunPig Markdown.app" "$(APP)"
 	@echo "已生成 $(APP)"
 
 run: bundle

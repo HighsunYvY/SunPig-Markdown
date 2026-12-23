@@ -1,0 +1,38 @@
+/* Reserve the panel's height so the first lines and active match stay visible. */
+#editor .cm-panels-top:has(> .sp-search) {
+  container-type:inline-size;flex:none;background:transparent!important;border:0;
+}
+.sp-search {
+  display:grid;align-items:center;gap:3px;
+  grid-template-columns:28px minmax(0,1fr) 28px 28px auto 28px 28px 28px;
+  width:min(464px,calc(100% - 60px));margin:12px 14px 0 auto;padding:6px;
+}
+.sp-search svg {
+  width:16px;height:16px;stroke:currentColor;stroke-width:1.65;fill:none;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+.sp-search [aria-expanded=true] svg {transform:rotate(90deg)}
+.sp-search input {
+  width:100%;min-width:0;height:28px;border:1px solid var(--hair);
+  color:var(--ink);caret-color:var(--caret);border-radius:8px;padding:0 9px;
+  background:color-mix(in srgb,var(--surface) 82%,var(--inline-bg));
+}
+.sp-search input::placeholder {color:var(--muted)}
+.sp-search input:focus {outline:2px solid var(--caret);outline-offset:-1px}
+.sp-search output {
+  color:var(--muted);font-variant-numeric:tabular-nums;
+  white-space:nowrap;text-align:center;padding-inline:4px;
+}
+.sp-search input[aria-invalid=true] {outline:2px solid #dc5044;outline-offset:-1px}
+.sp-search input[aria-invalid=true] ~ output {color:light-dark(#b32b1e,#ff978e)}
+.sp-search-replace:not([hidden]) {
+  grid-column:2/-1;display:flex;gap:6px;align-items:center;margin-top:3px;
+}
+@container (width < 448px) {
+  .sp-search {grid-template-columns:28px 28px minmax(0,1fr) 28px 28px}
+  .sp-search > input {grid-column:2/5}
+  .sp-search > button:last-of-type {grid-area:1/5}
+  .sp-search-replace:not([hidden]) {grid-column:1/-1;gap:4px}
+  .sp-search .sp-action {padding-inline:7px}
+  .sp-search output {overflow:hidden;text-overflow:ellipsis;padding-inline:0}
+}

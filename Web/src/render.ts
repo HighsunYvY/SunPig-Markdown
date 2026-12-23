@@ -1,6 +1,8 @@
 import MarkdownIt, { type Token } from "markdown-it";
+import { isMap, isScalar, parseDocument } from "yaml";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import { widthSuffix } from "./imageSize";
 
 export type Heading = { line: number; level: number; title: string; excerpt: string };
 
@@ -27,14 +29,18 @@ function imageURL(src: string): string | null {
 
 md.renderer.rules.image = (tokens, i) => {
   const image = tokens[i]!;
-  const alt = escapeHTML(plainText(image));
+  const description = plainText(image);
+  const size = widthSuffix.exec(description);
+  const alt = escapeHTML(size ? description.slice(0, size.index) : description);
   const src = imageURL(String(image.attrGet("src") ?? ""));
   if (!src) return '<span class="image-placeholder">[' + (alt || "图片不可用") + "]</span>";
-  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '">';
+  const width = size ? ' width="' + size[1] + '"' : "";
+  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '"' + width + '>';
 };
 
 md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
   const href = String(tokens[i]!.attrGet("href") ?? "");
+  if (tokens[i]!.info === "auto") tokens[i]!.attrSet("data-autolink", "");
   // Links never navigate the document's own file origin. The native navigation
   // delegate handles explicit HTTP(S) and mail links opened by the reader.
   return /^(?:#|https?:\/\/|mailto:)/i.test(href)
@@ -111,15 +117,19 @@ function cached(key: string, render: () => string): string {
   return result;
 }
 
+export function renderFormula(source: string, displayMode: boolean): string {
+  return katex.renderToString(source, {
+    displayMode, trust: false, throwOnError: true, strict: "ignore",
+    maxExpand: 500, maxSize: 32,
+  });
+}
+
 function formula(source: string, displayMode: boolean): string {
   const fallback = () => "<code>" + escapeHTML(source) + "</code>";
   if (source.length > 16_384) return fallback();
   return cached((displayMode ? "display:" : "math:") + source, () => {
     try {
-      return katex.renderToString(source, {
-        displayMode, trust: false, throwOnError: true, strict: "ignore",
-        maxExpand: 500, maxSize: 32,
-      });
+      return renderFormula(source, displayMode);
     } catch {
       return fallback();
     }
@@ -238,15 +248,28 @@ function plainText(token: Token): string {
   }).join("").replace(/\s+/g, " ").trim();
 }
 
+// Horizontal rules can surround prose. Only hide a valid, nonempty YAML
+// mapping with text keys. Inspect the syntax tree without expanding aliases.
+function looksLikeMetadata(block: string): boolean {
+  try {
+    const { contents, errors, warnings } = parseDocument(block);
+    return !errors.length && !warnings.length && isMap(contents) && contents.items.length > 0 &&
+      contents.items.every(({ key }) => isScalar(key) && typeof key.value === "string" && key.value.trim().length > 0);
+  } catch {
+    return false;
+  }
+}
+
 // Replace metadata with blank lines so all subsequent source positions remain
 // valid in the editor, outline, rendered article and print preview.
 function withoutFrontMatter(source: string): string {
   const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   if (!/^---[ \t]*\n/.test(text)) return text;
   const closing = /^(?:---|\.\.\.)[ \t]*$/gm;
-  closing.lastIndex = text.indexOf("\n") + 1;
+  const start = text.indexOf("\n") + 1;
+  closing.lastIndex = start;
   const match = closing.exec(text);
-  if (!match) return text;
+  if (!match || !looksLikeMetadata(text.slice(start, match.index))) return text;
   return text.slice(0, closing.lastIndex).replace(/[^\n]+/g, "") + text.slice(closing.lastIndex);
 }
 
@@ -300,6 +323,43 @@ function documentFor(source: string) {
 
 export function extractHeadings(source: string): Heading[] {
   return documentFor(source).headings;
+}
+
+export function plainStats(text: string) {
+  let han = 0, words = 0, characters = 0;
+  let inWord = false, joined = false;
+  for (const ch of text) {
+    if (/\s/u.test(ch)) { inWord = false; continue; }
+    characters++;
+    if (/\p{Script=Han}/u.test(ch)) {
+      han++;
+      inWord = false;
+    } else if (/[\p{L}\p{N}]/u.test(ch)) {
+      if (!inWord) words++;
+      inWord = true;
+      joined = false;
+    } else if (inWord && !joined && /['’.-]/u.test(ch)) {
+      joined = true; // Keep don't, U.S., and well-known together.
+    } else if (!/\p{M}/u.test(ch)) inWord = false;
+  }
+  return {han, words, characters};
+}
+
+export function writingStats(source: string, selection = false) {
+  const {tokens} = selection ? parse(withoutFrontMatter(source)) : documentFor(source);
+  const parts: string[] = [];
+  for (const token of tokens) {
+    if (token.type !== "inline" || !token.children) continue;
+    let address = false;
+    for (const child of token.children) {
+      if (child.type === "link_open") address = child.info === "auto";
+      else if (child.type === "link_close") address = false;
+      else if (!address && (child.type === "text" || child.type === "code_inline")) parts.push(child.content);
+      else if (!child.nesting) parts.push(" ");
+    }
+    parts.push(" "); // Separate paragraphs and table cells, but not inline emphasis.
+  }
+  return plainStats(parts.join(""));
 }
 
 export function renderBlock(source: string): string {

@@ -1,0 +1,17 @@
+#editor .sp-formula {
+  position:absolute;z-index:5;left:46px;right:12px;margin-inline:auto;
+  width:max-content;max-width:min(620px,calc(100% - 58px));max-height:min(32vh,180px);
+  padding:11px 16px;overflow:auto;overscroll-behavior:contain;
+}
+#editor .sp-formula[hidden],:is([data-mode=read],[data-mode=pdf]) .sp-formula {display:none}
+.sp-formula .katex-display {margin:0;width:max-content;min-width:100%}
+.sp-formula .katex {font-size:17px}
+.sp-formula-issue {
+  display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;
+  color:#ad361b;overflow-wrap:anywhere;
+}
+.sp-formula-issue:not(:first-child) {margin-top:8px;padding-top:8px;border-top:1px solid var(--hair)}
+.sp-formula-issue .sp-action {color:var(--accent);font-variant-numeric:tabular-nums}
+@media (prefers-color-scheme:dark) {
+  .sp-formula-issue {color:#ffac94}
+}
