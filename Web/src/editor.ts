@@ -1,0 +1,364 @@
+import {
+  Compartment, EditorSelection, EditorState, StateEffect, StateField,
+  type Range, type Text
+} from "@codemirror/state";
+import {
+  Decoration, EditorView, keymap, ViewPlugin, WidgetType,
+  type DecorationSet, type ViewUpdate
+} from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { searchKeymap } from "@codemirror/search";
+import { defaultHighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import type { MarkdownConfig } from "@lezer/markdown";
+
+type Render = (fragment: string) => string;
+type Span = { from: number; to: number };
+export type Edit = Span & { insert: string };
+type Layer = Span & { decorations: DecorationSet; focused: boolean; revision: number };
+
+// Parse before Escape so \( ... \) remains one token. InlineCode and fenced
+// code already consume their contents, including any literal dollar signs.
+const math: MarkdownConfig = {
+  defineNodes: ["InlineMath", "DisplayMath"],
+  parseInline: [{
+    name: "Math", before: "Escape",
+    parse(cx, next, pos) {
+      if (next !== 36 && next !== 92) return -1;
+      const dollar = next === 36;
+      const second = cx.char(pos + 1);
+      if (!dollar && second !== 40 && second !== 91) return -1;
+      const display = dollar ? second === 36 : second === 91;
+      const start = pos + (dollar && !display ? 1 : 2);
+      const end = dollar ? (display ? "$$" : "$") : (display ? "\\]" : "\\)");
+      if (dollar && !display && (cx.char(pos - 1) === 36 || /\s/.test(cx.slice(start, start + 1)))) return -1;
+      // Limit lookahead for a half-written formula in a very long paragraph.
+      for (let p = start; p < Math.min(cx.end, start + 16384); p++) {
+        const ch = cx.char(p);
+        if (!display && ch === 10) break;
+        if (ch === end.charCodeAt(0) && cx.slice(p, p + end.length) === end) {
+          if (p === start) return -1;
+          if (dollar && !display && (cx.char(p + 1) === 36 ||
+            /\s/.test(cx.slice(p - 1, p)) || /\d/.test(cx.slice(p + 1, p + 2)))) return -1;
+          return cx.addElement(cx.elt(display ? "DisplayMath" : "InlineMath", pos, p + end.length));
+        }
+        if (ch === 92) p++;
+      }
+      return -1;
+    }
+  }]
+};
+
+class FragmentWidget extends WidgetType {
+  constructor(readonly source: string, readonly block: boolean,
+              readonly revision: number, readonly render: Render) { super(); }
+
+  eq(other: FragmentWidget) {
+    return other.source === this.source && other.block === this.block && other.revision === this.revision;
+  }
+
+  toDOM(view: EditorView) {
+    const el: HTMLElement = document.createElement(this.block ? "div" : "span");
+    el.className = this.block ? "sp-block prose" : "sp-inline-widget";
+    // The same sanitized renderer supplies both preview and editor fragments.
+    const template = document.createElement("template");
+    template.innerHTML = this.render(this.source);
+    const first = template.content.firstElementChild;
+    if (!this.block && first?.tagName === "P") el.append(...Array.from(first.childNodes));
+    else el.append(template.content);
+    if (!el.hasChildNodes()) el.textContent = this.source;
+    el.addEventListener("load", () => view.requestMeasure(), true);
+    el.addEventListener("click", event => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      // Use the widget's current position, even after edits earlier in the file.
+      const anchor = view.posAtDOM(el);
+      view.dispatch({ selection: { anchor }, scrollIntoView: true });
+      view.focus();
+    });
+    return el;
+  }
+}
+
+class ListMarker extends WidgetType {
+  constructor(readonly checked?: boolean) { super(); }
+  eq(other: ListMarker) { return this.checked === other.checked; }
+  toDOM(view: EditorView) {
+    if (this.checked === undefined) {
+      const dot = document.createElement("span");
+      dot.className = "sp-list-marker";
+      dot.textContent = "•";
+      return dot;
+    }
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = this.checked;
+    box.setAttribute("aria-label", "切换任务完成状态");
+    box.addEventListener("change", () => {
+      const from = view.posAtDOM(box);
+      if (!/^\[[ xX]\]$/.test(view.state.sliceDoc(from, from + 3))) return;
+      view.dispatch({ changes: { from: from + 1, to: from + 2, insert: box.checked ? "x" : " " },
+        userEvent: "input.toggleTask" });
+    });
+    return box;
+  }
+}
+
+const inlineStyles = new Map([
+  ["StrongEmphasis", "sp-strong"], ["Emphasis", "sp-em"], ["Strikethrough", "sp-strike"],
+  ["InlineCode", "sp-code"], ["Link", "sp-link"], ["Autolink", "sp-link"]
+]);
+const hide = Decoration.replace({});
+const viewport = StateEffect.define<Span>();
+const focus = StateEffect.define<boolean>();
+const refresh = StateEffect.define<null>();
+const composed = StateEffect.define<null>();
+
+function decorate(state: EditorState, region: Span, focused: boolean, revision: number,
+                  render: Render): DecorationSet {
+  const {doc} = state;
+  const ranges: Range<Decoration>[] = [];
+  const lineStyle = (at: number, cls: string) =>
+    ranges.push(Decoration.line({class: cls}).range(at));
+  const mark = (from: number, to: number, cls: string) => {
+    if (to > from) ranges.push(Decoration.mark({class: cls}).range(from, to));
+  };
+  const editing = (from: number, to: number) =>
+    focused && state.selection.ranges.some(r => from <= r.to && to >= r.from);
+  const marker = (from: number, to: number, show: boolean) => {
+    if (show) mark(from, to, "sp-marker");
+    else if (to > from) ranges.push(hide.range(from, to));
+  };
+  const eachLine = (from: number, to: number, cls: string) => {
+    const end = Math.min(to, region.to);
+    for (let pos = Math.max(from, region.from); pos <= end;) {
+      const line = doc.lineAt(pos);
+      lineStyle(line.from, cls);
+      pos = line.to + 1;
+    }
+  };
+  for (let pos = region.from; pos <= region.to;) {
+    const line = doc.lineAt(pos);
+    if (!line.length) lineStyle(line.from, "sp-blank");
+    pos = line.to + 1;
+  }
+
+  syntaxTree(state).iterate({
+    ...region,
+    enter(ref) {
+      const {from, to, name} = ref;
+      if (from === to) return false;
+      const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name);
+      if (heading) {
+        lineStyle(doc.lineAt(from).from, "sp-h" + heading[2]);
+        for (const token of ref.node.getChildren("HeaderMark")) {
+          if (heading[1] === "Setext") {
+            marker(Math.max(from, doc.lineAt(token.from).from - 1), token.to, editing(from, to));
+          } else {
+            const gap = token.from === from && /[ \t]/.test(doc.sliceString(token.to, token.to + 1));
+            marker(token.from, token.to + Number(gap), editing(token.from, token.to));
+          }
+        }
+        return;
+      }
+      if (name === "QuoteMark") {
+        lineStyle(doc.lineAt(from).from, "sp-quote");
+        marker(from, to + Number(doc.sliceString(to, to + 1) === " "), editing(from, to));
+        return;
+      }
+      if (name === "ListMark") {
+        lineStyle(doc.lineAt(from).from, "sp-list");
+        if (/^[-*+]$/.test(doc.sliceString(from, to)) && !editing(from, to)) {
+          const task = ref.node.nextSibling?.name === "Task";
+          if (task) marker(from, to + Number(doc.sliceString(to, to + 1) === " "), false);
+          else ranges.push(Decoration.replace({widget: new ListMarker()}).range(from, to));
+        } else mark(from, to, "sp-list-marker");
+        return;
+      }
+      if (name === "TaskMarker" && !editing(from, to)) {
+        const checked = doc.sliceString(from + 1, from + 2) !== " ";
+        ranges.push(Decoration.replace({widget: new ListMarker(checked)}).range(from, to));
+        return;
+      }
+      if (/^(FencedCode|CodeBlock|Table|HorizontalRule|DisplayMath|InlineMath|Image)$/.test(name)) {
+        const start = doc.lineAt(from), end = doc.lineAt(to);
+        const wholeLine = start.from === from && end.to === to;
+        const block = wholeLine && name !== "InlineMath";
+        const inline = (name === "InlineMath" || name === "Image") && start.number === end.number;
+        // Retain native viewport layout for very large code listings and tables.
+        if (!editing(from, to) && (block || inline) && to - from <= 65536 && end.number - start.number <= 250) {
+          const widget = new FragmentWidget(doc.sliceString(from, to), block, revision, render);
+          ranges.push(Decoration.replace({block, widget}).range(from, to));
+        } else if (name === "FencedCode" || name === "CodeBlock" || name === "Table") {
+          eachLine(from, to, "sp-fence");
+        } else if (name === "HorizontalRule") {
+          lineStyle(start.from, "sp-rule");
+        }
+        return false;
+      }
+      const cls = inlineStyles.get(name);
+      if (!cls) return;
+      const show = editing(from, to);
+      const tokens = ref.node.getChildren(name === "InlineCode" ? "CodeMark" :
+        name === "Strikethrough" ? "StrikethroughMark" :
+        name === "Link" || name === "Autolink" ? "LinkMark" : "EmphasisMark");
+      if (tokens.length >= 2) {
+        const [open, close] = tokens;
+        marker(from, open.to, show);
+        mark(open.to, close.from, cls);
+        marker(close.from, to, show);
+      }
+    }
+  });
+  return Decoration.set(ranges, true);
+}
+
+function buffered(doc: Text, from: number, to: number): Span {
+  const first = Math.max(1, doc.lineAt(from).number - 32);
+  const last = Math.min(doc.lines, doc.lineAt(to).number + 32);
+  return {from: doc.line(first).from, to: doc.line(last).to};
+}
+
+// Height-changing replacements must be provided directly by an editor
+// state field. A view plugin only reports when its buffered window runs out.
+function liveLayer(render: Render) {
+  let composing = false;
+  const layer = StateField.define<Layer>({
+    create(state) {
+      const span = buffered(state.doc, 0, state.doc.line(Math.min(state.doc.lines, 64)).to);
+      return {...span, focused: false, revision: 0, decorations: decorate(state, span, false, 0, render)};
+    },
+    update(prev, tr) {
+      let {focused, revision} = prev;
+      let from = tr.changes.mapPos(prev.from, -1), to = tr.changes.mapPos(prev.to, 1);
+      if (composing) return {...prev, from, to, decorations: prev.decorations.map(tr.changes)};
+      // A paste into a blank document may have mapped the old viewport
+      // across the entire file. Start near the caret until measured again.
+      if (tr.docChanged && tr.newDoc.lineAt(to).number - tr.newDoc.lineAt(from).number > 512) {
+        const head = tr.newSelection.main.head;
+        ({from, to} = buffered(tr.newDoc, head, head));
+      }
+      for (const effect of tr.effects) {
+        if (effect.is(viewport)) ({from, to} = effect.value);
+        else if (effect.is(focus)) focused = effect.value;
+        else if (effect.is(refresh)) revision++;
+      }
+      if (!tr.docChanged && !tr.selection && !tr.effects.some(e => e.is(composed)) &&
+          from === prev.from && to === prev.to &&
+          focused === prev.focused && revision === prev.revision &&
+          syntaxTree(tr.state) === syntaxTree(tr.startState)) return prev;
+      const decorations = decorate(tr.state, {from, to}, focused, revision, render);
+      return {from, to, decorations, focused, revision};
+    },
+    provide: field => EditorView.decorations.from(field, data => data.decorations)
+  });
+  const watcher = ViewPlugin.fromClass(class {
+    frame = 0;
+    constructor(readonly view: EditorView) { this.schedule(); }
+    update(update: ViewUpdate) {
+      if (update.viewportChanged || update.docChanged || update.focusChanged) this.schedule();
+    }
+    schedule() {
+      if (this.frame) return;
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0;
+        const {view} = this;
+        if (composing) return;
+        const region = view.state.field(layer);
+        const {from, to} = view.viewport;
+        const effects: StateEffect<unknown>[] = [];
+        if (from < region.from || to > region.to) effects.push(viewport.of(buffered(view.state.doc, from, to)));
+        if (view.hasFocus !== region.focused) effects.push(focus.of(view.hasFocus));
+        if (effects.length) view.dispatch({effects});
+      });
+    }
+    destroy() { cancelAnimationFrame(this.frame); composing = false; }
+  });
+  return [
+    EditorView.editorAttributes.of({class: "sp-live"}), layer, watcher,
+    EditorView.domEventObservers({
+      compositionstart() { composing = true; },
+      compositionend(_, view) {
+        composing = false;
+        view.dispatch({effects: composed.of(null)});
+      }
+    })
+  ];
+}
+
+function wrap(open: string, close = open) {
+  return (view: EditorView) => {
+    if (view.composing) return false;
+    const {state} = view;
+    const edit = state.changeByRange(range => {
+      const {from, to} = range;
+      const remove = from >= open.length && to + close.length <= state.doc.length &&
+        state.sliceDoc(from - open.length, from) === open && state.sliceDoc(to, to + close.length) === close;
+      const text = state.sliceDoc(from, to);
+      const start = from + (remove ? -open.length : open.length);
+      return {
+        changes: remove ? {from: start, to: to + close.length, insert: text} :
+          {from, to, insert: open + text + close},
+        range: EditorSelection.range(start, start + text.length)
+      };
+    });
+    view.dispatch(edit, {scrollIntoView: true, userEvent: "input.format"});
+    return true;
+  };
+}
+
+export function createEditor(parent: HTMLElement, initial: string,
+                             onChange: (changes: Edit[]) => void, renderBlock: Render) {
+  const mode = new Compartment();
+  const live = liveLayer(renderBlock);
+  const source = [EditorView.editorAttributes.of({class: "sp-source"}), syntaxHighlighting(defaultHighlightStyle)];
+  let isLive = true;
+  function makeState(doc: string) {
+    // Start inside the title, so the first keystroke edits its text rather
+    // than breaking a hidden heading prefix at the start of the document.
+    const anchor = isLive ? (/^#{1,6}[ \t]/.exec(doc)?.[0].length ?? 0) : 0;
+    return EditorState.create({doc, selection: {anchor}, extensions: [
+      markdown({base: markdownLanguage, extensions: math, completeHTMLTags: false}),
+      history(), EditorView.lineWrapping, mode.of(isLive ? live : source),
+      EditorView.contentAttributes.of({spellcheck: "false", "aria-label": "Markdown 编辑区"}),
+      keymap.of([
+        {key: "Mod-b", run: wrap("**")}, {key: "Mod-i", run: wrap("*")},
+        {key: "Mod-k", run: wrap("[", "]()")},
+        ...historyKeymap, ...searchKeymap, ...defaultKeymap, indentWithTab
+      ]),
+      EditorView.updateListener.of(update => {
+        if (!update.docChanged) return;
+        // Old-document UTF-16 offsets, ascending; the native mirror applies
+        // them in reverse order so adjacent edits don't shift one another.
+        const edits: Edit[] = [];
+        update.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
+          edits.push({from, to, insert: inserted.toString()});
+        });
+        onChange(edits);
+      })
+    ]});
+  }
+  const view = new EditorView({state: makeState(initial), parent});
+  return {
+    view,
+    setLive(on: boolean) {
+      if (on === isLive) return;
+      isLive = on;
+      view.dispatch({effects: [mode.reconfigure(on ? live : source), view.scrollSnapshot()]});
+    },
+    replace(text: string) {
+      view.setState(makeState(text));
+      view.scrollDOM.scrollTop = 0;
+    },
+    refresh() { if (isLive) view.dispatch({effects: refresh.of(null)}); },
+    goToLine(line: number) {
+      const {doc} = view.state;
+      const pos = doc.line(Math.max(1, Math.min(doc.lines, Math.trunc(line) || 1))).from;
+      view.dispatch({effects: EditorView.scrollIntoView(pos, {y: "start", yMargin: 0})});
+    },
+    firstLine() {
+      const y = Math.max(0, view.scrollDOM.scrollTop - view.documentPadding.top);
+      return view.state.doc.lineAt(view.lineBlockAtHeight(y).from).number;
+    }
+  };
+}

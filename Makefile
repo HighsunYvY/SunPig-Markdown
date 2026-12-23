@@ -1,0 +1,39 @@
+SHELL := /bin/bash
+CONFIG ?= release
+SWIFT_FLAGS ?=
+APP := build/SunPig Markdown.app
+CONTENTS := $(APP)/Contents
+export ASTRO_TELEMETRY_DISABLED := 1
+
+.PHONY: all deps web native bundle run check
+all: bundle
+
+deps: Web/node_modules/.sunpig-install
+
+Web/node_modules/.sunpig-install: Web/package.json Web/package-lock.json
+	cd Web && npm ci --ignore-scripts --no-audit --no-fund
+	touch "$@"
+
+web: deps
+	cd Web && npm run build
+
+native:
+	swift build $(SWIFT_FLAGS) -c $(CONFIG)
+
+check: deps
+	cd Web && npm run check
+	swift build $(SWIFT_FLAGS) -c debug
+
+bundle: web native
+	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources/Web"
+	cp Resources/Info.plist "$(CONTENTS)/Info.plist"
+	cp ".build/$(CONFIG)/SunPigMarkdown" "$(CONTENTS)/MacOS/"
+	rsync -a --delete Web/dist/ "$(CONTENTS)/Resources/Web/"
+	cp LICENSE "$(CONTENTS)/Resources/"
+	if [[ -f Resources/AppIcon.icns ]]; then cp Resources/AppIcon.icns "$(CONTENTS)/Resources/"; fi
+	node Scripts/notices.mjs > "$(CONTENTS)/Resources/ThirdPartyNotices.txt"
+	codesign --force --sign - "$(APP)"
+	@echo "已生成 $(APP)"
+
+run: bundle
+	open "$(APP)"

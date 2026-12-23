@@ -1,0 +1,68 @@
+import AppKit
+
+@main
+@MainActor
+final class Application: NSObject, NSApplicationDelegate {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = Application()
+        app.delegate = delegate
+        app.setActivationPolicy(.regular)
+        delegate.installMenus()
+        _ = NSDocumentController.shared
+        withExtendedLifetime(delegate) { app.run() }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func installMenus() {
+        let root = NSMenu()
+        NSApp.mainMenu = root
+        func menu(_ name: String) -> NSMenu {
+            let item = root.addItem(withTitle: name, action: nil, keyEquivalent: "")
+            let submenu = NSMenu(title: name)
+            item.submenu = submenu
+            return submenu
+        }
+        let app = menu("SunPig Markdown")
+        app.addItem(withTitle: "关于 SunPig Markdown", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "隐藏 SunPig Markdown", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        app.addItem(withTitle: "退出 SunPig Markdown", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let file = menu("文件")
+        file.addItem(withTitle: "新建", action: #selector(NSDocumentController.newDocument(_:)), keyEquivalent: "n")
+        file.addItem(withTitle: "打开…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
+        file.addItem(.separator())
+        file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        file.addItem(withTitle: "保存", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
+        file.addItem(withTitle: "另存为…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "S")
+        file.addItem(.separator())
+        file.addItem(withTitle: "导出 PDF…", action: #selector(WriterWindow.exportPDF(_:)), keyEquivalent: "E")
+        let edit = menu("编辑")
+        for (label, command, key) in [
+            ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"),
+            ("拷贝", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")
+        ] {
+            edit.addItem(withTitle: label, action: NSSelectorFromString(command), keyEquivalent: key)
+        }
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "在编辑器中查找…", action: #selector(WriterWindow.findText(_:)), keyEquivalent: "f")
+        let view = menu("显示")
+        for (i, mode) in WritingMode.allCases.enumerated() {
+            view.addItem(withTitle: mode.title, action: #selector(WriterWindow.choose(_:)),
+                         keyEquivalent: String(i + 1)).tag = i
+        }
+        view.addItem(.separator())
+        view.addItem(withTitle: "章节索引", action: #selector(WriterWindow.showOutline(_:)), keyEquivalent: "O")
+        view.addItem(withTitle: "返回上一处", action: #selector(WriterWindow.goBack(_:)), keyEquivalent: "[")
+        view.addItem(withTitle: "切换纸张宽度", action: #selector(WriterWindow.togglePaper(_:)), keyEquivalent: "P")
+        view.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+            .keyEquivalentModifierMask = [.command, .control]
+        let windows = menu("窗口")
+        windows.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.windowsMenu = windows
+    }
+}

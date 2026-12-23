@@ -1,0 +1,315 @@
+import MarkdownIt, { type Token } from "markdown-it";
+import katex from "katex";
+import "katex/dist/katex.min.css";
+
+export type Heading = { line: number; level: number; title: string; excerpt: string };
+
+const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
+const escapeHTML = md.utils.escapeHtml;
+
+// Keep image resolution behind the document-scoped native scheme handler. Only
+// the native side knows the file's parent directory and can resolve symlinks.
+function imageURL(src: string): string | null {
+  if (/^data:/i.test(src)) {
+    return src.length <= 2_800_000 && /^data:image\/(?:png|gif|jpe?g|webp);base64,[\w+/]+={0,2}$/i.test(src)
+      ? src : null;
+  }
+  let path: string;
+  try {
+    path = decodeURIComponent(src.split(/[?#]/, 1)[0] ?? "");
+  } catch {
+    return null;
+  }
+  if (!path || path.startsWith("/") || /[:\\\x00-\x1f]/.test(path)) return null;
+  if (path.split("/").some(part => part === "..")) return null;
+  return "sunpig-asset://local/" + encodeURIComponent(path);
+}
+
+md.renderer.rules.image = (tokens, i) => {
+  const image = tokens[i]!;
+  const alt = escapeHTML(plainText(image));
+  const src = imageURL(String(image.attrGet("src") ?? ""));
+  if (!src) return '<span class="image-placeholder">[' + (alt || "图片不可用") + "]</span>";
+  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '">';
+};
+
+md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
+  const href = String(tokens[i]!.attrGet("href") ?? "");
+  // Links never navigate the document's own file origin. The native navigation
+  // delegate handles explicit HTTP(S) and mail links opened by the reader.
+  return /^(?:#|https?:\/\/|mailto:)/i.test(href)
+    ? renderer.renderToken(tokens, i, options) : "<a>";
+};
+
+// With raw HTML disabled, the only markup injected into prose is produced by
+// these fixed render rules, KaTeX (untrusted mode), and Shiki.
+md.inline.ruler.before("escape", "math_inline", (state, silent) => {
+  const { src, pos, posMax } = state;
+  const dollar = src[pos] === "$";
+  if (!dollar && !src.startsWith("\\(", pos)) return false;
+  const begin = pos + (dollar ? 1 : 2);
+  if (begin >= posMax || (dollar && (src[pos - 1] === "$" || /[\s$]/.test(src[begin]!)))) return false;
+  for (let p = begin; p < Math.min(posMax, begin + 16_384) && src[p] !== "\n"; ++p) {
+    if (dollar ? src[p] === "$" : src.startsWith("\\)", p)) {
+      if (p === begin || (dollar && (/\s/.test(src[p - 1]!) || /[\d$]/.test(src[p + 1] ?? "")))) return false;
+      if (!silent) state.push("math_inline", "span", 0).content = src.slice(begin, p);
+      state.pos = p + (dollar ? 1 : 2);
+      return true;
+    }
+    if (src[p] === "\\") ++p;
+  }
+  return false;
+});
+
+md.block.ruler.before("fence", "math_block", (state, start, end, silent) => {
+  if (state.sCount[start]! - state.blkIndent >= 4) return false;
+  const line = (n: number) => state.src.slice(state.bMarks[n]! + state.tShift[n]!, state.eMarks[n]);
+  const first = line(start).trimEnd();
+  const closer = first.startsWith("$$") ? "$$" : first.startsWith("\\[") ? "\\]" : "";
+  if (!closer) return false;
+  let last = start;
+  let content = "";
+  if (first.length > 4 && first.endsWith(closer)) {
+    content = first.slice(2, -2);
+  } else if (first.length === 2) {
+    for (++last; last < end; ++last) {
+      if (state.sCount[last]! < state.blkIndent && !state.isEmpty(last)) return false;
+      if (line(last).trimEnd() === closer) break;
+    }
+    if (last === end) return false;
+    content = state.getLines(start + 1, last, state.blkIndent, false);
+  }
+  if (!content.trim()) return false;
+  if (!silent) {
+    const token = state.push("math_block", "div", 0);
+    token.block = true;
+    token.map = [start, last + 1];
+    token.content = content;
+    state.line = last + 1;
+  }
+  return true;
+}, { alt: ["paragraph", "reference", "blockquote", "list"] });
+
+// A size bound matters more than the number of entries for a long
+// report with code listings. Never retain the generated HTML of huge blocks.
+const fragments = new Map<string, string>();
+let cachedUnits = 0;
+function cached(key: string, render: () => string): string {
+  const hit = fragments.get(key);
+  if (hit !== undefined) return hit;
+  const result = render();
+  const size = key.length + result.length;
+  if (size > 180_000) return result;
+  while (cachedUnits + size > 1_000_000 || fragments.size >= 512) {
+    const first = fragments.keys().next().value;
+    if (first === undefined) break;
+    cachedUnits -= first.length + fragments.get(first)!.length;
+    fragments.delete(first);
+  }
+  fragments.set(key, result);
+  cachedUnits += size;
+  return result;
+}
+
+function formula(source: string, displayMode: boolean): string {
+  const fallback = () => "<code>" + escapeHTML(source) + "</code>";
+  if (source.length > 16_384) return fallback();
+  return cached((displayMode ? "display:" : "math:") + source, () => {
+    try {
+      return katex.renderToString(source, {
+        displayMode, trust: false, throwOnError: true, strict: "ignore",
+        maxExpand: 500, maxSize: 32,
+      });
+    } catch {
+      return fallback();
+    }
+  });
+}
+md.renderer.rules.math_inline = (tokens, i) =>
+  '<span class="math-inline">' + formula(tokens[i]!.content, false) + "</span>";
+md.renderer.rules.math_block = (tokens, i) =>
+  '<div class="math-block"' + sourceLine(tokens[i]!) + ">" + formula(tokens[i]!.content, true) + "</div>\n";
+
+const grammars = {
+  python: () => import("@shikijs/langs/python"),
+  swift: () => import("@shikijs/langs/swift"),
+  javascript: () => import("@shikijs/langs/javascript"),
+  typescript: () => import("@shikijs/langs/typescript"),
+  shellscript: () => import("@shikijs/langs/shellscript"),
+  c: () => import("@shikijs/langs/c"),
+  cpp: () => import("@shikijs/langs/cpp"),
+  java: () => import("@shikijs/langs/java"),
+  rust: () => import("@shikijs/langs/rust"),
+  go: () => import("@shikijs/langs/go"),
+  sql: () => import("@shikijs/langs/sql"),
+  json: () => import("@shikijs/langs/json"),
+  yaml: () => import("@shikijs/langs/yaml"),
+  html: () => import("@shikijs/langs/html"),
+  css: () => import("@shikijs/langs/css"),
+};
+type Language = keyof typeof grammars;
+const aliases = new Map<string, Language>([
+  ["js", "javascript"], ["ts", "typescript"], ["py", "python"], ["yml", "yaml"],
+  ["zsh", "shellscript"], ["sh", "shellscript"], ["shell", "shellscript"],
+  ["bash", "shellscript"], ["c++", "cpp"], ["rs", "rust"], ["golang", "go"],
+]);
+
+function language(info: string, content: string): Language | undefined {
+  if (content.length > 32_768 || content.split("\n").some(line => line.length > 2048)) return;
+  const name = info.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
+  return aliases.get(name) ?? (Object.hasOwn(grammars, name) ? name as Language : undefined);
+}
+
+async function loadHighlighter() {
+  const [{ createHighlighterCore }, { createJavaScriptRegexEngine }, theme] = await Promise.all([
+    import("shiki/core"), import("shiki/engine/javascript"), import("@shikijs/themes/github-light"),
+  ]);
+  return createHighlighterCore({ themes: [theme.default], langs: [], engine: createJavaScriptRegexEngine() });
+}
+let loading: ReturnType<typeof loadHighlighter> | undefined;
+let highlighter: Awaited<ReturnType<typeof loadHighlighter>> | undefined;
+const pending = new Map<Language, Promise<void>>();
+const loaded = new Set<Language>();
+function loadLanguage(lang: Language): Promise<void> {
+  if (pending.has(lang)) return pending.get(lang)!;
+  const request = (async () => {
+    try {
+      const engine = await (loading ??= loadHighlighter());
+      await engine.loadLanguage(grammars[lang]());
+      highlighter = engine;
+      loaded.add(lang);
+    } catch {
+      // A missing grammar must never make the report unprintable.
+    }
+  })();
+  pending.set(lang, request);
+  return request;
+}
+
+// Editor widgets render synchronously. The caller can invalidate just those
+// visible widgets after a local grammar finishes loading.
+export async function warmCode(source: string): Promise<boolean> {
+  const info = /^[ \t]{0,3}(?:\x60{3,}|~{3,})([^\r\n]+)/.exec(source)?.[1];
+  const lang = info && language(info, source);
+  if (!lang || loaded.has(lang)) return false;
+  await loadLanguage(lang);
+  return loaded.has(lang);
+}
+
+function sourceLine(token: Token): string {
+  return token.map ? ' data-line="' + (token.map[0] + 1) + '"' : "";
+}
+
+md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
+  const token = tokens[i]!;
+  const code = token.content.replace(/\n$/, "");
+  const lang = token.type === "fence" ? language(token.info, code) : undefined;
+  const plain = () => "<pre><code>" + escapeHTML(code) + "</code></pre>";
+  let html: string;
+  if (lang && highlighter && loaded.has(lang)) {
+    const engine = highlighter;
+    html = cached("code:" + lang + ":" + code, () => {
+      try {
+        return engine.codeToHtml(code, { lang, theme: "github-light" });
+      } catch {
+        return plain();
+      }
+    });
+  } else {
+    html = plain();
+  }
+  return html.replace(/^<pre\b/, "<pre" + sourceLine(token)) + "\n";
+};
+
+md.renderer.rules.task_marker = (tokens, i) =>
+  '<input class="task-list-item-checkbox" type="checkbox" disabled' +
+  (tokens[i]!.content === " " ? "" : " checked") + "> ";
+
+function plainText(token: Token): string {
+  if (!token.children) return token.content;
+  return token.children.map(child => {
+    if (child.type === "softbreak" || child.type === "hardbreak") return " ";
+    if (child.type === "task_marker") return "";
+    return child.content;
+  }).join("").replace(/\s+/g, " ").trim();
+}
+
+// Replace metadata with blank lines so all subsequent source positions remain
+// valid in the editor, outline, rendered article and print preview.
+function withoutFrontMatter(source: string): string {
+  const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (!/^---[ \t]*\n/.test(text)) return text;
+  const closing = /^(?:---|\.\.\.)[ \t]*$/gm;
+  closing.lastIndex = text.indexOf("\n") + 1;
+  const match = closing.exec(text);
+  if (!match) return text;
+  return text.slice(0, closing.lastIndex).replace(/[^\n]+/g, "") + text.slice(closing.lastIndex);
+}
+
+function parse(text: string) {
+  const tokens = md.parse(text, {});
+  const headings: Heading[] = [];
+  const anchors = new Map<string, number>();
+  let current: Heading | undefined;
+  for (let i = 0; i < tokens.length; ++i) {
+    const token = tokens[i]!;
+    if (token.map && token.block && token.nesting !== -1 && token.type !== "inline") {
+      token.attrSet("data-line", String(token.map[0] + 1));
+    }
+    if (token.type === "heading_open" && token.map) {
+      const title = plainText(tokens[i + 1]!);
+      const line = token.map[0] + 1;
+      const slug = title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s+/g, "-") || "section";
+      let id = slug, suffix = anchors.get(slug) ?? 0;
+      while (anchors.has(id)) id = slug + "-" + ++suffix;
+      anchors.set(slug, suffix);
+      if (id !== slug) anchors.set(id, 0);
+      token.attrSet("id", id);
+      current = { line, level: Number(token.tag.slice(1)), title, excerpt: "" };
+      headings.push(current);
+    }
+    if (token.type !== "inline" || tokens[i - 1]?.type !== "paragraph_open") continue;
+    const first = token.children?.[0];
+    if (tokens[i - 2]?.type === "list_item_open" && first?.type === "text") {
+      const match = /^\[([ xX])\](?:\s+|$)/.exec(first.content);
+      if (match) {
+        tokens[i - 2]!.attrJoin("class", "task-list-item");
+        first.content = first.content.slice(match[0].length);
+        const marker = new MarkdownIt.Token("task_marker", "input", 0);
+        marker.content = match[1]!;
+        token.children!.unshift(marker);
+      }
+    }
+    if (current && !current.excerpt) {
+      const text = plainText(token);
+      current.excerpt = text.length > 120 ? Array.from(text.slice(0, 121)).slice(0, 119).join("") + "…" : text;
+    }
+  }
+  return { tokens, headings };
+}
+
+let previous: { source: string; parsed: ReturnType<typeof parse> } | undefined;
+function documentFor(source: string) {
+  if (!previous || previous.source !== source) previous = { source, parsed: parse(withoutFrontMatter(source)) };
+  return previous.parsed;
+}
+
+export function extractHeadings(source: string): Heading[] {
+  return documentFor(source).headings;
+}
+
+export function renderBlock(source: string): string {
+  return md.renderer.render(parse(source).tokens, md.options, {});
+}
+
+export async function renderDocument(source: string): Promise<string> {
+  const { tokens } = documentFor(source);
+  const needed = new Set<Language>();
+  for (const token of tokens) {
+    if (token.type !== "fence") continue;
+    const lang = language(token.info, token.content);
+    if (lang) needed.add(lang);
+  }
+  if (needed.size) await Promise.all(Array.from(needed, loadLanguage));
+  return md.renderer.render(tokens, md.options, {});
+}

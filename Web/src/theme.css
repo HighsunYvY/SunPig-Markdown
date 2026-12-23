@@ -1,0 +1,109 @@
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
+/* Derived from the Docs hierarchy, scaled for a compact macOS writing surface. */
+:root {
+  color-scheme: light;
+  --text: #282828;
+  --ink: #181818;
+  --muted: #686868;
+  --hair: rgba(0,0,0,.1);
+  --surface: #fff;
+  --mono: "SF Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
+  --sans: "OpenAI Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --leading: 24px;
+  --gap: 14px;
+  --column: 790px;
+  --code-bg: linear-gradient(45deg,#f9f9f9,#f7f7f8);
+  font: 400 14px/var(--leading) var(--sans);
+  color:var(--text);background:var(--surface);-webkit-font-smoothing:antialiased;
+}
+* { box-sizing:border-box }
+body { overflow:hidden; margin:0 }
+.paper { --column: 174mm }
+#workspace {display:flex;height:100vh}
+#reader,#editor {height:100%;min-width:0;flex:1}
+#reader {display:none;overflow:auto}
+:is([data-mode=read],[data-mode=pdf],[data-mode=split]) #reader {display:block}
+:is([data-mode=read],[data-mode=pdf]) #editor {display:none}
+[data-mode=split] #reader {border-left:1px solid var(--hair)}
+#editor .cm-editor {height:100%;outline:none}
+#editor .cm-scroller {overflow:auto;font:inherit}
+#reader .prose,#editor .cm-content {
+  width:calc(100% - 110px);max-width:var(--column);margin:0 auto;
+  padding:28px 0 max(110px,calc(100vh - 90px));font-family:var(--sans);
+  letter-spacing:-.01em;line-height:var(--leading);overflow-wrap:anywhere;
+}
+/* Keep CodeMirror's flex layout, but reserve the navigation gutter even
+   on windows narrower than the print column. */
+#editor .cm-content {flex:none;min-width:0;min-height:100%;caret-color:#1478f0}
+#editor .cm-line {padding:0}
+[data-mode=split] #reader .prose {width:calc(100% - 48px)}
+[data-mode=split] #editor .cm-content {width:calc(100% - 72px);margin-left:50px}
+#editor .sp-source .cm-content {font:13px/21px var(--mono);letter-spacing:0;tab-size:4}
+#editor .sp-live .sp-blank {font-size:10px;line-height:var(--gap);min-height:var(--gap)}
+.prose p {margin:0 0 var(--gap)}
+.prose :is(h1,h2,h3,h4,h5,h6),#editor .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6) {
+  color:var(--ink);font-weight:550;line-height:1.48;letter-spacing:-.012em;
+}
+.prose :is(h1,h2,h3,h4,h5,h6) {margin:26px 0 8px;break-after:avoid}
+.prose h1,#editor .sp-h1 {font-size:21px;letter-spacing:-.02em}
+.prose h2,#editor .sp-h2 {font-size:17px}
+.prose h3,#editor .sp-h3 {font-size:15.5px}
+.prose :is(h4,h5,h6),#editor :is(.sp-h4,.sp-h5,.sp-h6) {font-size:14px}
+#editor .sp-live .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6) {padding-top:12px}
+#editor .sp-live .cm-line:first-child {padding-top:0}
+#editor .sp-live .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6)+.sp-blank {min-height:8px;line-height:8px}
+.prose strong,.sp-strong {font-weight:600;color:var(--ink)}
+.sp-em {font-style:italic}
+.sp-strike {text-decoration:line-through}
+.sp-marker {color:#8b8b8b;font-weight:400}
+.prose a[href],.sp-link {color:#101828;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.prose a[href]:hover {color:#0165cf}
+.prose blockquote,#editor .cm-line.sp-quote {border-left:3px solid #cdcdcd;padding-left:14px}
+.prose blockquote {margin:18px 0}
+.prose :is(ol,ul) {margin:0 0 var(--gap);padding-left:23px}
+.prose li>:is(ol,ul),.prose li p {margin:0}
+.prose li {padding-left:3px}
+.prose .task-list-item {list-style:none;margin-left:-22px}
+#editor .sp-list {padding-left:18px}
+.sp-list-marker {font-weight:500;display:inline-block;min-width:10px}
+.prose :is(code,pre),.sp-code,#editor .cm-line.sp-fence {
+  font:12.5px/20px var(--mono);letter-spacing:0;
+}
+.prose :not(pre)>code,.sp-code {background:#f0f0f0;border-radius:5px;padding:1px 4px}
+.prose pre,#editor .cm-line.sp-fence {
+  color:#24292e;background:var(--code-bg)!important;tab-size:4;
+  white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.prose pre {padding:12px 15px;border:.5px solid var(--hair);border-radius:8px;margin:18px 0;overflow:auto}
+#editor .cm-line.sp-fence {padding-inline:14px}
+.prose hr {border:none;border-top:1px solid var(--hair);margin:25px 0}
+.prose table {width:100%;border-collapse:collapse;margin:18px 0;font-size:13px;line-height:21px;table-layout:fixed}
+.prose :is(th,td) {padding:8px 9px;border-bottom:1px solid var(--hair);vertical-align:top;overflow-wrap:anywhere}
+.prose th {color:var(--ink);font-weight:550;text-align:left;border-color:#ccc}
+.prose img,.sp-inline-widget img {max-width:100%;height:auto;border-radius:9px;vertical-align:middle}
+.prose .math-block,.sp-block {overflow-x:auto}
+.sp-block {white-space:normal}
+.prose>:first-child,.sp-block>:first-child {margin-top:0}
+.prose>:last-child,.sp-block>:last-child {margin-bottom:0}
+.image-placeholder {font-size:13px;color:var(--muted)}
+.cm-panels {font:13px/1.6 var(--sans);background:var(--surface)!important}
+#editor .cm-panel.cm-search {padding:8px 48px}
+#editor .cm-panel :is(input,button){font:inherit}
+[data-mode=pdf] :is(#workspace,#reader) {height:auto;overflow:visible;display:block}
+[data-mode=pdf] #reader .prose {width:174mm;max-width:none;margin:0;padding:0}
+[data-mode=pdf] {overflow:auto}
+[data-mode=pdf] .prose img {max-height:245mm;object-fit:contain}
+[data-mode=pdf] .prose :is(pre,.math-block,.katex-display) {overflow:visible}
+@media print {
+  body,#workspace,#reader {height:auto!important;overflow:visible!important;display:block!important}
+  #editor {display:none!important}
+  #reader .prose {width:100%!important;max-width:none;padding:0;margin:0}
+  * {-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .prose :is(pre,.math-block) {overflow:visible}
+  .prose :is(pre,blockquote,tr,figure,img,.math-block) {break-inside:avoid}
+  .prose p {orphans:2;widows:2}
+  .prose img {max-height:245mm;object-fit:contain}
+  .prose thead {display:table-header-group}
+}
