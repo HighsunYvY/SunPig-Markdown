@@ -2,14 +2,15 @@
 import '../theme.css';
 ---
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-mode="live">
   <head>
     <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src sunpig: 'unsafe-inline'; style-src sunpig: 'unsafe-inline'; img-src sunpig-asset: data:; font-src sunpig: data:; base-uri 'none'; form-action 'none';" />
     <title>SunPig Markdown</title>
   </head>
-  <body data-mode="live" class="m-0">
+  <body class="m-0">
     <main id="workspace" class="flex h-screen min-w-0">
       <section id="editor" class="min-w-0 flex-1"></section>
       <section id="reader" class="min-w-0 flex-1" aria-label="阅读预览"><article class="prose"></article></section>

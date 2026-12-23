@@ -9,6 +9,14 @@
   --muted: #686868;
   --hair: rgba(0,0,0,.1);
   --surface: #fff;
+  --link: #101828;
+  --hover: #0165cf;
+  --caret: #1478f0;
+  --marker: #8b8b8b;
+  --quote: #cdcdcd;
+  --rule: #ccc;
+  --inline-bg: #f0f0f0;
+  --code-ink: #24292e;
   --mono: "SF Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
   --sans: "OpenAI Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
   --leading: 24px;
@@ -17,6 +25,39 @@
   --code-bg: linear-gradient(45deg,#f9f9f9,#f7f7f8);
   font: 400 14px/var(--leading) var(--sans);
   color:var(--text);background:var(--surface);-webkit-font-smoothing:antialiased;
+}
+/* WebKit captures PDF pages directly from this DOM, outside @media print.
+   The paper palette above must also apply during measurement and capture. */
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-mode=pdf]) {
+    color-scheme: dark;
+    --surface: #1c1c1c;
+    --text: #e3e3e3;
+    --ink: #f5f5f5;
+    --muted: #aaa;
+    --hair: rgba(255,255,255,.13);
+    --link: #c3dcff;
+    --hover: #80bcff;
+    --caret: #77b7ff;
+    --marker: #aaa;
+    --quote: #595959;
+    --rule: #515151;
+    --inline-bg: #333;
+    --code-ink: #e1e4e8;
+    --code-bg: linear-gradient(45deg,#252525,#282829);
+  }
+  :root:not([data-mode=pdf]) .shiki,
+  :root:not([data-mode=pdf]) .shiki span {
+    color:var(--shiki-dark,inherit)!important;
+  }
+  :root:not([data-mode=pdf]) ::selection {color:#fff;background:#325886}
+  #editor .cm-searchMatch {background-color:#9b741b66}
+  #editor .cm-searchMatch-selected {background-color:#ca792c99}
+  #editor .cm-panels {border-color:var(--hair);color:var(--text)}
+  #editor .cm-panel :is(.cm-textfield,.cm-button) {
+    border:1px solid var(--rule);border-radius:5px;background:var(--inline-bg);
+  }
+  #editor .cm-panel .cm-button:hover {background:#454545}
 }
 * { box-sizing:border-box }
 body { overflow:hidden; margin:0 }
@@ -36,7 +77,7 @@ body { overflow:hidden; margin:0 }
 }
 /* Keep CodeMirror's flex layout, but reserve the navigation gutter even
    on windows narrower than the print column. */
-#editor .cm-content {flex:none;min-width:0;min-height:100%;caret-color:#1478f0}
+#editor .cm-content {flex:none;min-width:0;min-height:100%;caret-color:var(--caret)}
 #editor .cm-line {padding:0}
 [data-mode=split] #reader .prose {width:calc(100% - 48px)}
 [data-mode=split] #editor .cm-content {width:calc(100% - 72px);margin-left:50px}
@@ -57,10 +98,10 @@ body { overflow:hidden; margin:0 }
 .prose strong,.sp-strong {font-weight:600;color:var(--ink)}
 .sp-em {font-style:italic}
 .sp-strike {text-decoration:line-through}
-.sp-marker {color:#8b8b8b;font-weight:400}
-.prose a[href],.sp-link {color:#101828;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
-.prose a[href]:hover {color:#0165cf}
-.prose blockquote,#editor .cm-line.sp-quote {border-left:3px solid #cdcdcd;padding-left:14px}
+.sp-marker {color:var(--marker);font-weight:400}
+.prose a[href],.sp-link {color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+.prose a[href]:hover {color:var(--hover)}
+.prose blockquote,#editor .cm-line.sp-quote {border-left:3px solid var(--quote);padding-left:14px}
 .prose blockquote {margin:18px 0}
 .prose :is(ol,ul) {margin:0 0 var(--gap);padding-left:23px}
 .prose li>:is(ol,ul),.prose li p {margin:0}
@@ -71,9 +112,9 @@ body { overflow:hidden; margin:0 }
 .prose :is(code,pre),.sp-code,#editor .cm-line.sp-fence {
   font:12.5px/20px var(--mono);letter-spacing:0;
 }
-.prose :not(pre)>code,.sp-code {background:#f0f0f0;border-radius:5px;padding:1px 4px}
+.prose :not(pre)>code,.sp-code {background:var(--inline-bg);border-radius:5px;padding:1px 4px}
 .prose pre,#editor .cm-line.sp-fence {
-  color:#24292e;background:var(--code-bg)!important;tab-size:4;
+  color:var(--code-ink);background:var(--code-bg)!important;tab-size:4;
   white-space:pre-wrap;overflow-wrap:anywhere;
 }
 .prose pre {padding:12px 15px;border:.5px solid var(--hair);border-radius:8px;margin:18px 0;overflow:auto}
@@ -81,7 +122,7 @@ body { overflow:hidden; margin:0 }
 .prose hr {border:none;border-top:1px solid var(--hair);margin:25px 0}
 .prose table {width:100%;border-collapse:collapse;margin:18px 0;font-size:13px;line-height:21px;table-layout:fixed}
 .prose :is(th,td) {padding:8px 9px;border-bottom:1px solid var(--hair);vertical-align:top;overflow-wrap:anywhere}
-.prose th {color:var(--ink);font-weight:550;text-align:left;border-color:#ccc}
+.prose th {color:var(--ink);font-weight:550;text-align:left;border-color:var(--rule)}
 .prose img,.sp-inline-widget img {max-width:100%;height:auto;border-radius:9px;vertical-align:middle}
 .prose .math-block,.sp-block {overflow-x:auto}
 .sp-block {white-space:normal}
@@ -93,7 +134,7 @@ body { overflow:hidden; margin:0 }
 #editor .cm-panel :is(input,button){font:inherit}
 [data-mode=pdf] :is(#workspace,#reader) {height:auto;overflow:visible;display:block}
 [data-mode=pdf] #reader .prose {width:174mm;max-width:none;margin:0;padding:0}
-[data-mode=pdf] {overflow:auto}
+[data-mode=pdf] body {overflow:auto}
 [data-mode=pdf] .prose img {max-height:245mm;object-fit:contain}
 [data-mode=pdf] .prose :is(pre,.math-block,.katex-display) {overflow:visible}
 @media print {

@@ -37,6 +37,11 @@ const ed = createEditor(parent, "", changes => {
   scanTimer = window.setTimeout(indexAndRefresh, 300);
 }, fragment);
 const view = ed.view;
+// WebKit receives the effective appearance of the native document window.
+const appearance = window.matchMedia("(prefers-color-scheme: dark)");
+ed.setDark(appearance.matches);
+appearance.addEventListener("change", event => ed.setDark(event.matches));
+
 function indexAndRefresh() {
   if (view.compositionStarted) {
     scanTimer = window.setTimeout(indexAndRefresh, 150);
@@ -118,7 +123,7 @@ function switchMode(to:Mode, paper:boolean) {
   const line = mode==="pdf" ? lastLine : visibleLine();
   ++stamp;
   mode = to;
-  document.body.dataset.mode=to;
+  document.documentElement.dataset.mode=to;
   window.scrollTo(0,0);
   document.body.classList.toggle("paper",paper);
   ed.setLive(to !== "source" && to !== "split");

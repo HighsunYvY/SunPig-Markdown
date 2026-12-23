@@ -161,10 +161,11 @@ function language(info: string, content: string): Language | undefined {
 }
 
 async function loadHighlighter() {
-  const [{ createHighlighterCore }, { createJavaScriptRegexEngine }, theme] = await Promise.all([
-    import("shiki/core"), import("shiki/engine/javascript"), import("@shikijs/themes/github-light"),
+  const [{ createHighlighterCore }, { createJavaScriptRegexEngine }, light, dark] = await Promise.all([
+    import("shiki/core"), import("shiki/engine/javascript"),
+    import("@shikijs/themes/github-light"), import("@shikijs/themes/github-dark"),
   ]);
-  return createHighlighterCore({ themes: [theme.default], langs: [], engine: createJavaScriptRegexEngine() });
+  return createHighlighterCore({ themes: [light.default, dark.default], langs: [], engine: createJavaScriptRegexEngine() });
 }
 let loading: ReturnType<typeof loadHighlighter> | undefined;
 let highlighter: Awaited<ReturnType<typeof loadHighlighter>> | undefined;
@@ -210,7 +211,10 @@ md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
     const engine = highlighter;
     html = cached("code:" + lang + ":" + code, () => {
       try {
-        return engine.codeToHtml(code, { lang, theme: "github-light" });
+        // Cached blocks work in both appearances. PDF uses the default light colors.
+        return engine.codeToHtml(code, {
+          lang, themes: { light: "github-light", dark: "github-dark" }, defaultColor: "light"
+        });
       } catch {
         return plain();
       }

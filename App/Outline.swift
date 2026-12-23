@@ -131,6 +131,7 @@ private struct WaveRail: View {
     let onJump: (Int) -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reducedMotion
+    @Environment(\.colorScheme) private var colorScheme
     @State private var hover: CGFloat?
     @State private var overScale = false
     @State private var overCard = false
@@ -157,10 +158,11 @@ private struct WaveRail: View {
     var body: some View {
         let current = HeadingIndex.activeIndex(in: headings, line: currentLine)
         let highlighted = target ?? current
+        let idleOpacity = colorScheme == .dark ? 0.28 : 0.20
         VStack(alignment: .leading, spacing: 0) {
             ForEach(headings.indices, id: \.self) { i in
                 Rectangle()
-                    .fill(Color.primary.opacity(i == highlighted ? 0.94 : 0.20))
+                    .fill(Color.primary.opacity(i == highlighted ? 0.94 : idleOpacity))
                     // Scale the painted bar, keeping layout and hit targets fixed.
                     .frame(width: 26, height: 2)
                     .scaleEffect(x: length(at: i) / 26, y: 1, anchor: .leading)

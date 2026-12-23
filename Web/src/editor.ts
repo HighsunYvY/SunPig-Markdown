@@ -8,8 +8,9 @@ import {
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { searchKeymap } from "@codemirror/search";
-import { defaultHighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
+import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { tags } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
 
 type Render = (fragment: string) => string;
@@ -307,12 +308,29 @@ function wrap(open: string, close = open) {
   };
 }
 
+// Keep Markdown's emphasis, heading and link styles identical across appearances.
+const source = [
+  EditorView.editorAttributes.of({class: "sp-source"}),
+  syntaxHighlighting(HighlightStyle.define(defaultHighlightStyle.specs, {themeType: "light"})),
+  syntaxHighlighting(HighlightStyle.define([
+    ...defaultHighlightStyle.specs.filter(rule => !rule.color),
+    {tag: [tags.meta, tags.comment], color: "#a1a9b4"},
+    {tag: [tags.atom, tags.url, tags.contentSeparator, tags.labelName], color: "#79b8ff"},
+    {tag: [tags.literal, tags.string], color: "#9ecbff"},
+    {tag: [tags.escape, tags.invalid], color: "#fdaeb7"}
+  ], {themeType: "dark"}))
+];
+
 export function createEditor(parent: HTMLElement, initial: string,
                              onChange: (changes: Edit[]) => void, renderBlock: Render) {
   const mode = new Compartment();
+  const appearance = new Compartment();
   const live = liveLayer(renderBlock);
-  const source = [EditorView.editorAttributes.of({class: "sp-source"}), syntaxHighlighting(defaultHighlightStyle)];
-  let isLive = true;
+  let isLive = true, dark = false;
+  function syncAppearance() {
+    if (view.compositionStarted || view.state.facet(EditorView.darkTheme) === dark) return;
+    view.dispatch({effects: appearance.reconfigure(EditorView.darkTheme.of(dark))});
+  }
   function makeState(doc: string) {
     // Start inside the title, so the first keystroke edits its text rather
     // than breaking a hidden heading prefix at the start of the document.
@@ -320,6 +338,13 @@ export function createEditor(parent: HTMLElement, initial: string,
     return EditorState.create({doc, selection: {anchor}, extensions: [
       markdown({base: markdownLanguage, extensions: math, completeHTMLTags: false}),
       history(), EditorView.lineWrapping, mode.of(isLive ? live : source),
+      appearance.of(EditorView.darkTheme.of(dark)),
+      EditorView.domEventObservers({
+        compositionend(_, editor) {
+          // Let WebKit finish the pending IME edit before replacing highlight spans.
+          if (editor.state.facet(EditorView.darkTheme) !== dark) requestAnimationFrame(syncAppearance);
+        }
+      }),
       EditorView.contentAttributes.of({spellcheck: "false", "aria-label": "Markdown 编辑区"}),
       keymap.of([
         {key: "Mod-b", run: wrap("**")}, {key: "Mod-i", run: wrap("*")},
@@ -341,6 +366,10 @@ export function createEditor(parent: HTMLElement, initial: string,
   const view = new EditorView({state: makeState(initial), parent});
   return {
     view,
+    setDark(on: boolean) {
+      dark = on;
+      syncAppearance();
+    },
     setLive(on: boolean) {
       if (on === isLive) return;
       isLive = on;

@@ -8,6 +8,7 @@ final class Application: NSObject, NSApplicationDelegate {
         let delegate = Application()
         app.delegate = delegate
         app.setActivationPolicy(.regular)
+        AppearanceSettings.shared.apply()
         delegate.installMenus()
         _ = NSDocumentController.shared
         withExtendedLifetime(delegate) { app.run() }
@@ -58,6 +59,8 @@ final class Application: NSObject, NSApplicationDelegate {
         view.addItem(withTitle: "章节索引", action: #selector(WriterWindow.showOutline(_:)), keyEquivalent: "O")
         view.addItem(withTitle: "返回上一处", action: #selector(WriterWindow.goBack(_:)), keyEquivalent: "[")
         view.addItem(withTitle: "切换纸张宽度", action: #selector(WriterWindow.togglePaper(_:)), keyEquivalent: "P")
+        view.addItem(withTitle: "外观", action: nil, keyEquivalent: "").submenu = AppearanceSettings.shared.makeMenu()
+        view.addItem(.separator())
         view.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
             .keyEquivalentModifierMask = [.command, .control]
         let windows = menu("窗口")

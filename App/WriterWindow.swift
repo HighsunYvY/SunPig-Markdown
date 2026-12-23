@@ -65,9 +65,10 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate {
     private let modeItem = NSMenuToolbarItem(itemIdentifier: .init("mode"))
     private let backItem = NSToolbarItem(itemIdentifier: .init("back"))
     private let paperItem = NSToolbarItem(itemIdentifier: .init("paper"))
+    private let appearanceItem = NSMenuToolbarItem(itemIdentifier: .init("appearance"))
     private let indexItem = NSToolbarItem(itemIdentifier: .init("outline"))
     private let pdfItem = NSToolbarItem(itemIdentifier: .init("export"))
-    private var items: [NSToolbarItem] { [indexItem, backItem, modeItem, paperItem, pdfItem] }
+    private var items: [NSToolbarItem] { [indexItem, backItem, modeItem, paperItem, appearanceItem, pdfItem] }
 
     init(_ editor: EditorSession) {
         self.editor = editor
@@ -86,6 +87,11 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate {
         configure(backItem, "返回上一处", "chevron.left", #selector(goBack(_:)))
         configure(paperItem, "切换纸张宽度", "doc", #selector(togglePaper(_:)))
         configure(pdfItem, "导出 PDF", "square.and.arrow.up", #selector(exportPDF(_:)))
+        appearanceItem.label = "外观"
+        appearanceItem.toolTip = "外观"
+        appearanceItem.image = NSImage(systemSymbolName: "circle.lefthalf.filled", accessibilityDescription: "外观")
+        appearanceItem.menu = AppearanceSettings.shared.makeMenu()
+        appearanceItem.showsIndicator = false
         modeItem.showsIndicator = true
         modeItem.menu = NSMenu()
         for (i, mode) in WritingMode.allCases.enumerated() {
@@ -139,7 +145,7 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate {
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [indexItem.itemIdentifier,backItem.itemIdentifier,.flexibleSpace,
-         modeItem.itemIdentifier,paperItem.itemIdentifier,pdfItem.itemIdentifier]
+         modeItem.itemIdentifier,paperItem.itemIdentifier,appearanceItem.itemIdentifier,pdfItem.itemIdentifier]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar)
