@@ -9,6 +9,7 @@ import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { closeSearchPanel, searchPanelOpen } from "@codemirror/search";
 import { pages } from "./pagination";
+import { preparePDF } from "./pdfClassic";
 
 type Mode = "live" | "source" | "split" | "read" | "pdf";
 type Bridge = {postMessage: (body: unknown) => void};
@@ -129,7 +130,7 @@ function indexAndRefresh() {
   if (mode === "split") void drawReader(ed.firstLine()).catch(failure);
 }
 function measure() {
-  if (!showReader()) return;
+  if (!showReader() || mode === "pdf") return;
   const origin = reader.getBoundingClientRect().top - reader.scrollTop + 28;
   anchors = Array.from(article.querySelectorAll<HTMLElement>("[data-line]"), item => ({
     line: Number(item.dataset.line), top: Math.max(0, item.getBoundingClientRect().top - origin)
@@ -170,20 +171,27 @@ const nextFrame = () => new Promise<void>(done => requestAnimationFrame(()=>done
 async function drawReader(line:number) {
   const token = ++stamp;
   const doc = view.state.doc;
-  if (doc !== renderedDoc) {
+  if (mode === "pdf" || doc !== renderedDoc) {
     const html = await renderDocument(doc.toString());
     if (token !== stamp) return;
     article.innerHTML = html;
-    renderedDoc = doc;
+    // Pagination can repeat headers, add captions and fit figures to the page.
+    // Never reuse that DOM for reading, editing or a second export.
+    renderedDoc = mode === "pdf" ? null : doc;
     if (mode === "live") ed.refresh();
   }
-  measure();
-  moveReader(line);
   if (mode === "pdf") {
+    reader.scrollTop = 0;
+    preparePDF(article);
     await Promise.all([...article.querySelectorAll("img")].map(img=>img.decode().catch(()=>null)));
+    if (token !== stamp) return;
+    await nextFrame();
     await document.fonts.ready;
     await nextFrame();
     if (token === stamp) send("printReady",pages(article));
+  } else {
+    measure();
+    moveReader(line);
   }
 }
 function go(line:number) {
@@ -210,7 +218,7 @@ function switchMode(to:Mode, paper:boolean) {
   updateTarget();
   scheduleSelection();
   if (showReader()) void drawReader(line).catch(failure);
-  else if(renderedDoc) {
+  else if (article.hasChildNodes()) {
     article.replaceChildren();
     renderedDoc = null;
     anchors=[];

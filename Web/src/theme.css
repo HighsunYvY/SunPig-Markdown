@@ -1,5 +1,6 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
+@import "./pdf.css";
 
 /* Derived from the Docs hierarchy, scaled for a compact macOS writing surface. */
 :root {
@@ -185,11 +186,6 @@ body { overflow:hidden; margin:0 }
 .cm-panels {font:13px/1.6 var(--sans);background:var(--surface)!important}
 #editor .cm-panel.cm-search {padding:8px 48px}
 #editor .cm-panel :is(input,button){font:inherit}
-[data-mode=pdf] :is(#workspace,#reader) {height:auto;overflow:visible;display:block}
-[data-mode=pdf] #reader .prose {width:174mm;max-width:none;margin:0;padding:0}
-[data-mode=pdf] body {overflow:auto}
-[data-mode=pdf] .prose img {max-height:245mm;object-fit:contain}
-[data-mode=pdf] .prose :is(pre,.math-block,.katex-display) {overflow:visible}
 @media print {
   body,#workspace,#reader {height:auto!important;overflow:visible!important;display:block!important}
   #editor {display:none!important}
