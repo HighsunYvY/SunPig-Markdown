@@ -242,9 +242,13 @@ const toolbar = ViewPlugin.fromClass(class {
   schedule() {
     const {view, bar} = this;
     const {state} = view, range = state.selection.main;
-    const kind = context(syntaxTree(state), range);
     if (this.dismissed || range.empty || !view.hasFocus || view.compositionStarted ||
-        state.readOnly || searchPanelOpen(state) || kind === "protected") {
+        state.readOnly || searchPanelOpen(state)) {
+      if (!bar.hidden) bar.hidden = true;
+      return;
+    }
+    const kind = context(syntaxTree(state), range);
+    if (kind === "protected") {
       bar.hidden = true;
       return;
     }

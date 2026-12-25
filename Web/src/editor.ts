@@ -3,8 +3,8 @@ import {
   type Extension, type Range, type Text
 } from "@codemirror/state";
 import {
-  Decoration, EditorView, keymap, ViewPlugin, WidgetType,
-  type DecorationSet, type ViewUpdate
+  Decoration, EditorView, keymap, layer, RectangleMarker, ViewPlugin, WidgetType,
+  type DecorationSet, type LayerMarker, type ViewUpdate
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
 import { attachTableEditor } from "./table";
@@ -147,7 +147,8 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
   };
   for (let pos = region.from; pos <= region.to;) {
     const line = doc.lineAt(pos);
-    if (!line.length) lineStyle(line.from, "sp-blank");
+    // A final empty line is an insertion point, not a gap between paragraphs.
+    if (!line.length && line.to < doc.length) lineStyle(line.from, "sp-blank");
     pos = line.to + 1;
   }
 
@@ -191,8 +192,9 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
       if (/^(FencedCode|CodeBlock|Table|HorizontalRule|DisplayMath|InlineMath|Image)$/.test(name)) {
         const start = doc.lineAt(from), end = doc.lineAt(to);
         const wholeLine = start.from === from && end.to === to;
-        const block = wholeLine && name !== "InlineMath";
         const inline = (name === "InlineMath" || name === "Image") && start.number === end.number;
+        // Keep text positions at both edges even when an image occupies a line.
+        const block = wholeLine && !inline;
         // Retain native viewport layout for very large code listings and tables.
         // A caret directly beside inline math or an image is outside the widget.
         const close = name === "Image" && ref.node.getChild("URL")
@@ -236,7 +238,7 @@ function buffered(doc: Text, from: number, to: number): Span {
 // Height-changing replacements must be provided directly by an editor
 // state field. A view plugin only reports when its buffered window runs out.
 function liveLayer(render: Render) {
-  let composing = false;
+  let composing = false, pendingCommit = false;
   const layer = StateField.define<Layer>({
     create(state) {
       const span = buffered(state.doc, 0, state.doc.line(Math.min(state.doc.lines, 64)).to);
@@ -245,7 +247,14 @@ function liveLayer(render: Render) {
     update(prev, tr) {
       let {focused, revision} = prev;
       let from = tr.changes.mapPos(prev.from, -1), to = tr.changes.mapPos(prev.to, 1);
-      if (composing) return {...prev, from, to, decorations: prev.decorations.map(tr.changes)};
+      // WebKit can deliver the last edit after compositionend. Keep mapping
+      // decorations until the next frame, including across back-to-back IMEs.
+      if (composing || pendingCommit) {
+        // Preserve asynchronous code highlighting and image refresh requests.
+        if (tr.effects.some(e => e.is(refresh))) revision++;
+        if (!tr.docChanged && revision === prev.revision) return prev;
+        return {...prev, from, to, revision, decorations: prev.decorations.map(tr.changes)};
+      }
       // A paste into a blank document may have mapped the old viewport
       // across the entire file. Start near the caret until measured again.
       if (tr.docChanged && tr.newDoc.lineAt(to).number - tr.newDoc.lineAt(from).number > 512) {
@@ -272,8 +281,14 @@ function liveLayer(render: Render) {
     update(update: ViewUpdate) {
       if (update.viewportChanged || update.docChanged || update.focusChanged) this.schedule();
     }
+    finishComposition() {
+      if (!composing) return;
+      composing = false;
+      pendingCommit = true;
+      this.schedule();
+    }
     schedule() {
-      if (this.frame) return;
+      if (composing || this.frame) return;
       this.frame = requestAnimationFrame(() => {
         this.frame = 0;
         const {view} = this;
@@ -281,24 +296,124 @@ function liveLayer(render: Render) {
         const region = view.state.field(layer);
         const {from, to} = view.viewport;
         const effects: StateEffect<unknown>[] = [];
-        if (from < region.from || to > region.to) effects.push(viewport.of(buffered(view.state.doc, from, to)));
+        if (pendingCommit || from < region.from || to > region.to) {
+          effects.push(viewport.of(buffered(view.state.doc, from, to)));
+        }
+        if (pendingCommit) {
+          pendingCommit = false;
+          effects.push(composed.of(null));
+        }
         if (view.hasFocus !== region.focused) effects.push(focus.of(view.hasFocus));
         if (effects.length) view.dispatch({effects});
       });
     }
-    destroy() { cancelAnimationFrame(this.frame); composing = false; }
-  });
-  return [
-    EditorView.editorAttributes.of({class: "sp-live"}), layer, watcher,
-    EditorView.domEventObservers({
+    destroy() {
+      cancelAnimationFrame(this.frame);
+      composing = pendingCommit = false;
+    }
+  }, {
+    eventObservers: {
       compositionstart() { composing = true; },
-      compositionend(_, view) {
-        composing = false;
-        view.dispatch({effects: composed.of(null)});
-      }
-    })
-  ];
+      compositionend() { this.finishComposition(); },
+      blur() { this.finishComposition(); }
+    }
+  });
+  return [EditorView.editorAttributes.of({class: "sp-live"}), layer, watcher];
 }
+
+// Most text lines have enough leading to share with the caret. Only solid
+// edges at the insertion column (a quote rule, a widget, etc.) block it.
+function solidEdge(row: Element | null, x: number) {
+  if (!row) return;
+  let edge: Element | null = row;
+  if (row.matches(".sp-block")) {
+    edge = row.firstElementChild;
+    if (edge?.matches(".math-block")) edge = edge.querySelector(".katex-html");
+  } else if (!row.matches(".sp-quote, .sp-fence")) {
+    edge = row.firstElementChild;
+    // Hidden Markdown delimiters can put empty spans and buffers before
+    // the first painted inline code span or image.
+    while (edge?.matches('.cm-widgetBuffer, span[contenteditable="false"]:empty')) {
+      edge = edge.nextElementSibling;
+    }
+    if (edge?.matches(".sp-inline-widget")) edge = edge.firstElementChild;
+    else if (!edge?.matches(".sp-code")) return;
+  }
+  const box = edge?.getBoundingClientRect();
+  if (box && box.width && box.height && box.left < x + 1 && box.right > x - 1) return box;
+}
+
+function fitBlank(view: EditorView, pos: number, top: number, height: number, scale: number) {
+  const {node} = view.domAtPos(pos);
+  const line = (node instanceof Element ? node : node.parentElement)?.closest(".sp-blank");
+  if (!line) return {top, height};
+  const x = line.getBoundingClientRect().left;
+  const above = solidEdge(line.previousElementSibling, x);
+  const below = solidEdge(line.nextElementSibling, x);
+  if (!above && !below) return {top, height};
+
+  // Convert viewport bounds to layer coordinates. Keep a pixel clear of
+  // painted edges. Borrow unused leading on the opposite side before clipping.
+  const origin = view.scrollDOM.getBoundingClientRect().top - view.scrollDOM.scrollTop * view.scaleY;
+  const upper = above ? above.bottom - origin + 1 : pos === 0 ? top
+    : Math.min(top, (view.coordsAtPos(pos - 1, -1)?.bottom ?? Infinity) - origin + 1);
+  const lower = below ? below.top - origin - 1
+    : Math.max(top + height, (view.coordsAtPos(pos + 1, 1)?.top ?? -Infinity) - origin - 1);
+  const min = Math.ceil(upper * scale) / scale, max = Math.floor(lower * scale) / scale;
+  height = Math.min(height, max - min);
+  return {top: Math.max(min, Math.min(top, max - height)), height};
+}
+
+// Move the existing element without changing layout on each IME update.
+class InsertionMarker implements LayerMarker {
+  constructor(readonly left: number, readonly top: number, readonly height: number) {}
+  eq(old: LayerMarker): boolean {
+    return old instanceof InsertionMarker &&
+      old.left === this.left && old.top === this.top && old.height === this.height;
+  }
+  draw() {
+    const el = document.createElement("div");
+    el.className = "sp-caret";
+    this.update(el);
+    return el;
+  }
+  update(el: HTMLElement, old?: LayerMarker) {
+    if (!(old instanceof InsertionMarker) || old.height !== this.height) el.style.height = this.height + "px";
+    el.style.transform = `translate(${this.left}px, ${this.top}px)`;
+    return true;
+  }
+}
+
+// WebKit's native caret can grow to the full line box on a soft wrap.
+// Measure just the insertion point in CodeMirror's existing layout pass.
+// Leave the editable DOM, native selection and IME marked text untouched.
+const insertionCaret = layer({
+  above: true,
+  class: "sp-caret-layer",
+  update(update, dom) {
+    const moved = update.docChanged || update.selectionSet;
+    if (moved && !update.view.compositionStarted) dom.classList.toggle("sp-restart");
+    return moved || update.focusChanged || update.viewportChanged;
+  },
+  markers(view) {
+    const {state, viewport} = view;
+    const range = state.selection.main;
+    if (!view.hasFocus || !range.empty || state.readOnly || !state.facet(EditorView.editable) ||
+        range.head < viewport.from || range.head > viewport.to) return [];
+    const rect = RectangleMarker.forRange(view, "sp-caret", range)[0];
+    if (!rect || rect.height <= 0) return [];
+
+    const scale = view.dom.ownerDocument.defaultView?.devicePixelRatio || 1;
+    const snap = (value: number) => Math.round(value * scale) / scale;
+    let height = Math.round(rect.height);
+    let top = snap(rect.top + (rect.height - height) / 2);
+    if (!view.compositionStarted && range.head < state.doc.length &&
+        state.doc.lineAt(range.head).length === 0) {
+      ({top, height} = fitBlank(view, range.head, top, height, scale));
+    }
+    return height > 0 ? [new InsertionMarker(snap(rect.left) - 1, top, height)] : [];
+  }
+});
 
 // Keep Markdown's emphasis, heading and link styles identical across appearances.
 const source = [
@@ -330,11 +445,16 @@ export function createEditor(parent: HTMLElement, initial: string,
     const anchor = isLive ? (/^#{1,6}[ \t]/.exec(doc)?.[0].length ?? 0) : 0;
     return EditorState.create({doc, selection: {anchor}, extensions: [
       markdown({base: markdownLanguage, extensions: math, completeHTMLTags: false}),
-      history(), tools, EditorView.lineWrapping, mode.of(isLive ? live : source),
+      history(), tools, insertionCaret, EditorView.lineWrapping, mode.of(isLive ? live : source),
       EditorView.scrollMargins.of(() => ({bottom: 48})),
       appearance.of(EditorView.darkTheme.of(dark)),
       EditorView.domEventObservers({
+        // A final CodeMirror update may still see compositionStarted. Use the
+        // input events themselves so the caret resumes blinking after commit.
+        compositionstart(_, editor) { editor.scrollDOM.classList.add("sp-composing"); },
+        blur(_, editor) { editor.scrollDOM.classList.remove("sp-composing"); },
         compositionend(_, editor) {
+          editor.scrollDOM.classList.remove("sp-composing");
           // Let WebKit finish the pending IME edit before replacing highlight spans.
           if (editor.state.facet(EditorView.darkTheme) !== dark) requestAnimationFrame(syncAppearance);
         }

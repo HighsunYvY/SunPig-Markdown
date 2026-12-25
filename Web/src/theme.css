@@ -105,11 +105,31 @@ body { overflow:hidden; margin:0 }
 /* Keep CodeMirror's flex layout, but reserve the navigation gutter even
    on windows narrower than the print column. */
 #editor .cm-content {flex:none;min-width:0;min-height:100%;caret-color:var(--caret)}
+/* Hide the system caret only while its replacement is actually present. */
+#editor .cm-focused > .cm-scroller:has(> .sp-caret-layer > .sp-caret) > .cm-content {
+  caret-color:transparent;
+}
+#editor .sp-caret-layer {pointer-events:none}
+#editor .sp-caret {top:0;left:0;width:2px;background:var(--caret);border-radius:1px}
+#editor .cm-editor:not(.cm-focused) .sp-caret {display:none}
+/* Alternating names restarts the visible phase on input without forcing layout. */
+@keyframes sp-blink {50% {opacity:0}}
+@keyframes sp-blink-again {50% {opacity:0}}
+@media (prefers-reduced-motion:no-preference) {
+  #editor .cm-scroller:not(.sp-composing) > .sp-caret-layer > .sp-caret {
+    animation:sp-blink 1.2s steps(1) infinite;
+  }
+  #editor .cm-scroller:not(.sp-composing) > .sp-caret-layer.sp-restart > .sp-caret {
+    animation-name:sp-blink-again;
+  }
+}
 #editor .cm-line {padding:0}
 [data-mode=split] #reader .prose {width:calc(100% - 48px)}
 [data-mode=split] #editor .cm-content {width:calc(100% - 72px);margin-left:50px}
 #editor .sp-source .cm-content {font:13px/21px var(--mono);letter-spacing:0;tab-size:4}
-#editor .sp-live .sp-blank {font-size:10px;line-height:var(--gap);min-height:var(--gap)}
+/* During IME composition decorations are frozen. As soon as marked text
+   replaces the empty line's BR, it needs the normal body line height. */
+#editor .sp-live .sp-blank:where(:has(> br)) {line-height:var(--gap);min-height:var(--gap)}
 .prose p {margin:0 0 var(--gap)}
 .prose :is(h1,h2,h3,h4,h5,h6),#editor .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6) {
   color:var(--ink);font-weight:550;line-height:1.48;letter-spacing:-.012em;
@@ -121,7 +141,7 @@ body { overflow:hidden; margin:0 }
 .prose :is(h4,h5,h6),#editor :is(.sp-h4,.sp-h5,.sp-h6) {font-size:14px}
 #editor .sp-live .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6) {padding-top:12px}
 #editor .sp-live .cm-line:first-child {padding-top:0}
-#editor .sp-live .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6)+.sp-blank {min-height:8px;line-height:8px}
+#editor .sp-live .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6)+.sp-blank:where(:has(> br)) {min-height:8px;line-height:8px}
 .prose strong,.sp-strong {font-weight:600;color:var(--ink)}
 .sp-em {font-style:italic}
 .sp-strike {text-decoration:line-through}

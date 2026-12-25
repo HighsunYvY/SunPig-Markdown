@@ -174,6 +174,8 @@ export const formulaPreview: Extension = ViewPlugin.fromClass(class {
 
   update(update: ViewUpdate) {
     if (update.docChanged) this.current = undefined;
+    // The composition observers hide the preview and schedule one final pass.
+    if (update.view.compositionStarted) return;
     if (update.docChanged || update.selectionSet || update.focusChanged ||
         syntaxTree(update.state) !== syntaxTree(update.startState) ||
         searchPanelOpen(update.state) !== searchPanelOpen(update.startState)) this.schedule();
