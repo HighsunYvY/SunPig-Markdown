@@ -14,6 +14,7 @@ export type Plot = {
   options: Options; xName: string; labels: string[]; xs?: number[];
   series: Series[]; min: number; max: number; sheet?: Sheet;
   sizes?: Sizes;
+  academic?: boolean;
 };
 
 export function rename(o: Options, key: string) {

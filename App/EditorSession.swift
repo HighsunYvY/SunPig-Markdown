@@ -38,6 +38,17 @@ private final class Messages: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+        if message.name == "localFiles" {
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
+                  let receiver, message.webView === receiver.webView, let info = message.body as? [String:String] else {
+                replyHandler(nil, "文件请求不可用。"); return
+            }
+            Task {
+                do { replyHandler(try await receiver.local(info), nil) }
+                catch { replyHandler(nil, error.localizedDescription) }
+            }
+            return
+        }
         if message.name == "chartBridge" {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
                   let receiver, message.webView === receiver.webView, receiver.mode == .read || receiver.mode == .split,
@@ -74,6 +85,8 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var headings: [OutlineEntry] = []
     @Published var currentLine = 1
     @Published var showIndex = false
+    @Published var projectRoot: URL?
+    @Published var showFolder = false
     @Published var showStats = false
     @Published private(set) var stats: WritingStats?
     @Published private(set) var selectionStats: WritingStats?
@@ -84,8 +97,36 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var paper = true
     @Published var ready = false
     @Published var errorText: String?
+    private(set) var usesChartPlaceholders = false
+
+    var errorLine: Int? {
+        guard let match = errorText?.firstMatch(of: #/第\s*([1-9][0-9]*)\s*行/#) else { return nil }
+        return Int(match.1)
+    }
+
+    var chartFailure: Bool {
+        mode == .pdf && preview == nil && errorText?.contains("行的图表未能生成") == true
+    }
+
+    func inspectError(_ line: Int) {
+        guard ready else { return }
+        switchTo(.source)
+        jump(line)
+    }
+
+    func retryRendering() {
+        errorText = nil
+        if !ready { start() }
+        else if mode == .pdf { switchTo(.pdf) }
+    }
     @Published private(set) var preview: PDFDocument?
-    @Published private(set) var pdfStyle = PDFStyle.preferred
+    @Published private(set) var report: ReportSettings
+    var pdfStyle: PDFStyle { report.style }
+    @Published private(set) var progress: String?
+    @Published private(set) var writingRange = false
+    private var pdfPlan: PagePlan?
+    private var pendingSettings: Task<Void, Never>?
+    private var progressDelay: Task<Void, Never>?
     let pdfNavigation = PDFNavigation()
     private(set) var pdfIssues: [PDFIssue] = []
     private(set) var pdfTail: PagePlan.Tail?
@@ -104,12 +145,14 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
 
     init(document: MarkdownDocument, pasteboard: NSPasteboard = .general) {
         self.document = document
+        report = ReportSettings.forDocument(document.fileURL)
         self.pasteboard = pasteboard
         let config = WKWebViewConfiguration()
         let handler = Messages()
         config.userContentController.add(handler, name: "documentBridge")
         config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "imageBridge")
         config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "chartBridge")
+        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "localFiles")
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig")
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig-asset")
@@ -181,6 +224,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func refreshResources() {
+        resources.resetData()
         guard ready else { return }
         call("window.sunpig.refreshResources()")
         if mode == .pdf { switchTo(.pdf) }
@@ -205,6 +249,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
 
     func reload() {
         guard ready, let document else { return }
+        resources.resetData()
         backStack.removeAll()
         headings = []
         currentLine = 1
@@ -224,15 +269,67 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         if EditingMenu.searches.contains(name) {
             if mode == .read || mode == .pdf { switchTo(.source) }
         } else if !canEdit { return }
+        if name == "fold" && mode != .split && mode != .source { switchTo(.source) }
+        if name == "attachments" { chooseAttachments(); return }
         if name == "chartFile" { EditingMenu.chooseChartFile(self); return }
         call("window.sunpig.command(action)", ["action":name])
     }
 
     func setPDFStyle(_ style: PDFStyle) {
         guard ready, !tableEditing, style != pdfStyle else { return }
-        pdfStyle = style
-        PDFStyle.preferred = style
-        switchTo(mode)
+        var settings = report
+        settings.style = style
+        apply(settings)
+    }
+
+    func apply(_ settings: ReportSettings, debounce: Bool = false) {
+        guard settings.valid, !tableEditing, !writingRange else { return }
+        pendingSettings?.cancel()
+        let previous = report
+        report = settings
+        report.info.normalize()
+        if previous.style != report.style { PDFStyle.preferred = report.style }
+        func update() {
+            report.store(for: document?.fileURL)
+            pendingSettings = nil
+            guard ready else { return }
+            if mode == .pdf { switchTo(.pdf) }
+            else {
+                toolbarChanged?()
+                call("window.sunpig.updateLayout(paper, layout)",
+                     ["paper": paper, "layout": report.layout(request: printRequest, compact: false)])
+            }
+        }
+        if debounce {
+            pendingSettings = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
+                guard let self, !self.tableEditing else { return }
+                update()
+            }
+        } else { update() }
+    }
+
+    private func beginProgress(_ value: String) {
+        progressDelay?.cancel()
+        progress = nil
+        progressDelay = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(320)) } catch { return }
+            self?.progress = value
+        }
+    }
+
+    private func endProgress() {
+        progressDelay?.cancel()
+        progressDelay = nil
+        progress = nil
+        writingRange = false
+    }
+
+    func cancelPrint() {
+        printing?.cancel()
+        exporting = false
+        endProgress()
+        if mode == .pdf && preview == nil { switchTo(returnMode) }
     }
 
     func editFromPDF(_ line: Int) {
@@ -246,8 +343,13 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         switchTo(.pdf, compact: pdfTail == .available)
     }
 
-    func switchTo(_ next: WritingMode, compact: Bool = false) {
+    func switchTo(_ next: WritingMode, compact: Bool = false, chartPlaceholders: Bool = false) {
         guard ready, !tableEditing else { return }
+        if pendingSettings != nil {
+            pendingSettings?.cancel()
+            pendingSettings = nil
+            report.store(for: document?.fileURL)
+        }
         if next == .pdf { showStats = false; showIndex = false }
         if importingImages && (next == .read || next == .pdf) {
             requestedMode = next
@@ -255,6 +357,9 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         }
         requestedMode = nil
         printing?.cancel()
+        endProgress()
+        if next == .pdf { beginProgress("正在排版 · " + pdfStyle.title) }
+        pdfPlan = nil
         printRequest += 1
         if mode == .live || mode == .source || mode == .split { returnMode = mode }
         if mode == .pdf || next == .pdf {
@@ -268,8 +373,11 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         pdfData = nil
         errorText = nil
         toolbarChanged?()
+        usesChartPlaceholders = next == .pdf && chartPlaceholders
+        var layout = report.layout(request: printRequest, compact: compact)
+        layout["chartPlaceholders"] = usesChartPlaceholders
         call("window.sunpig.switchMode(mode, paper, layout)",
-             ["mode": next.rawValue, "paper": paper, "layout": pdfStyle.layout(request: printRequest, compact: compact)])
+             ["mode": next.rawValue, "paper": paper, "layout": layout])
         if next != .pdf { webView.window?.makeFirstResponder(webView) }
     }
 
@@ -340,20 +448,27 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
             guard let data = try? JSONSerialization.data(withJSONObject: payload),
                   let plan = try? JSONDecoder().decode(PagePlan.self, from: data) else {
                 exporting = false
+                endProgress()
                 errorText = "无法读取分页信息。"
                 return
             }
             printing?.cancel()
-            let style = pdfStyle
+            let settings = report
             printing = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let bookmarks = plan.bookmarks(for: style)
-                    let pages = try await plan.compose(in: webView, style: style, bookmarks: bookmarks)
+                    let bookmarks = plan.bookmarks(in: settings.format)
+                    let pages = try await plan.compose(in: webView, settings: settings, bookmarks: bookmarks) { done, total in
+                        if self.progress != nil { self.progress = "正在生成 PDF · \(done) / \(total)" }
+                    }
                     try Task.checkCancellation()
                     let source = document?.contents ?? ""
-                    let bytes = await Task.detached(priority: .userInitiated) {
-                        PDFText.preservingCharacters(in: pages, source: source)
+                    let (bytes, notices) = await Task.detached(priority: .userInitiated) {
+                        let samples = plan.glyphs ?? []
+                        let content = source + "\n" + samples.map(\.text).joined() + settings.info.title +
+                            settings.info.header + settings.info.author + settings.info.footer
+                        return (PDFText.preservingCharacters(in: pages, source: content),
+                                GlyphCheck.issues(in: samples, format: settings.format))
                     }.value
                     try Task.checkCancellation()
                     guard let pdf = PDFDocument(data: bytes), pdf.pageCount > 0 else {
@@ -361,8 +476,10 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
                     }
                     guard printRequest == plan.request else { return }
                     pdfNavigation.prepare(plan, bookmarks: bookmarks, document: pdf)
-                    pdfIssues = plan.issues
+                    pdfIssues = Array((plan.issues + notices).prefix(20))
                     pdfTail = plan.tail
+                    pdfPlan = plan
+                    endProgress()
                     pdfData = bytes
                     preview = pdf
                     toolbarChanged?()
@@ -370,12 +487,14 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
                 } catch {
                     if !Task.isCancelled {
                         exporting = false
+                        endProgress()
                         errorText = "无法生成 PDF。" + error.localizedDescription
                     }
                 }
             }
         case "failure":
             exporting = false
+            endProgress()
             errorText = payload as? String ?? "文档渲染失败"
         default: break
         }
@@ -408,19 +527,66 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func exportPDF() {
-        guard ready, !tableEditing, let window = webView.window else { return }
-        guard let pdfData else {
+        guard ready, !tableEditing, !writingRange, let window = webView.window else { return }
+        guard let pdfData, let pdfPlan, pendingSettings == nil else {
             exporting = true
-            if mode != .pdf || errorText != nil { switchTo(.pdf) }
+            if mode != .pdf || errorText != nil || pendingSettings != nil { switchTo(.pdf) }
             return
         }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
+        panel.directoryURL = ExportLocation.directory(for: document?.fileURL)
         panel.nameFieldStringValue = (document?.fileURL?.deletingPathExtension().lastPathComponent ?? "未命名") + ".pdf"
-        panel.beginSheetModal(for: window) { result in
-            guard result == .OK, let url = panel.url else { return }
-            do { try pdfData.write(to: url, options: .atomic) }
-            catch { NSApp.presentError(error) }
+        if usesChartPlaceholders {
+            panel.message = "此预览中有图表未生成，导出的 PDF 会保留相应的占位提示。"
         }
+        let control = PageRangeControl(pdfPlan.slices.count)
+        if pdfPlan.slices.count > 1 {
+            panel.delegate = control
+            panel.accessoryView = control.view
+        }
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard let self, result == .OK, let url = panel.url, let range = control.range else { return }
+            guard printRequest == pdfPlan.request, mode == .pdf, pendingSettings == nil else {
+                errorText = "排版已更新，请重新选择导出页码。"
+                return
+            }
+            if range == pdfPlan.slices.indices {
+                do {
+                    try pdfData.write(to: url, options: .atomic)
+                    ExportLocation.record(url)
+                } catch { NSApp.presentError(error) }
+                return
+            }
+            writingRange = true
+            beginProgress("正在导出所选页面")
+            printing = Task {
+                do {
+                    let bytes = try await self.selectedPages(pdfPlan, range: range)
+                    try Task.checkCancellation()
+                    try bytes.write(to: url, options: .atomic)
+                    ExportLocation.record(url)
+                } catch {
+                    if !Task.isCancelled { self.errorText = "无法导出所选页面。" + error.localizedDescription }
+                }
+                if !Task.isCancelled { self.endProgress() }
+            }
+        }
+    }
+
+    // Reuse measured pages and the exact data snapshot. Re-composing only the
+    // requested pages removes links to omitted targets without rasterization.
+    func selectedPages(_ plan: PagePlan, range: Range<Int>) async throws -> Data {
+        guard plan.request == printRequest, mode == .pdf else { throw CancellationError() }
+        let settings = report
+        let bytes = try await plan.compose(in: webView, settings: settings,
+            bookmarks: plan.bookmarks(in: settings.format), range: range) { done,total in
+            if self.progress != nil { self.progress = "正在导出 · \(done) / \(total)" }
+        }
+        try Task.checkCancellation()
+        let source = (document?.contents ?? "") + "\n" + (plan.glyphs ?? []).map(\.text).joined()
+        return await Task.detached(priority: .userInitiated) {
+            PDFText.preservingCharacters(in: bytes, source: source)
+        }.value
     }
 }

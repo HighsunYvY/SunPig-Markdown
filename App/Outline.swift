@@ -21,6 +21,7 @@ private struct Heading: Identifiable {
     let entry: OutlineEntry
     let parent: String
     let bookmark: Bookmark
+    let issue: String?
     var id: Int { entry.line }
 }
 
@@ -39,9 +40,13 @@ private struct HeadingIndex {
             let path = parents + [entry.title]
             let occurrence = counts[path, default: 0]
             counts[path] = occurrence + 1
+            let issue: String?
+            if entry.title.trimmingCharacters(in: .whitespaces).isEmpty { issue = "标题为空" }
+            else if entry.level > (ancestors.last?.level ?? 0) + 1 { issue = "跳至 \(entry.level) 级标题" }
+            else { issue = nil }
             ancestors.append(entry)
             return Heading(entry: entry, parent: parents.joined(separator: "  ›  "),
-                           bookmark: .init(path: path, occurrence: occurrence))
+                           bookmark: .init(path: path, occurrence: occurrence), issue: issue)
         }
         all = headings
         guard headings.count > capacity else {
@@ -317,12 +322,14 @@ private struct OutlinePanel: View {
         case all = "全部标题"
         case chapters = "主要章节"
         case saved = "书签"
+        case structure = "检查"
     }
 
     private var results: [Heading] {
         let keyword = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if keyword.isEmpty && scope == .all { return headings }
         return headings.filter { heading in
+            if scope == .structure && heading.issue == nil { return false }
             if scope == .chapters && heading.entry.level > 2 { return false }
             if scope == .saved && !bookmarks.contains(heading.bookmark) { return false }
             return keyword.isEmpty || heading.entry.title.localizedStandardContains(keyword)
@@ -402,6 +409,7 @@ private struct OutlinePanel: View {
 
     private var emptyMessage: String {
         if headings.isEmpty { return "文档中还没有标题" }
+        if scope == .structure && query.isEmpty { return "标题层级连续，没有空标题" }
         if scope == .saved && query.isEmpty { return "本次打开期间还没有添加书签" }
         return "没有匹配的标题"
     }
@@ -411,8 +419,13 @@ private struct OutlinePanel: View {
             Button {
                 onJump(heading.id)
             } label: {
-                Text(heading.entry.title)
-                    .fontWeight(heading.entry.level <= 2 ? .medium : .regular)
+                VStack(alignment: .leading, spacing: 2) {
+                    if scope == .structure, let problem = heading.issue {
+                        Text("第 \(heading.id) 行 · \(problem)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(heading.entry.title.isEmpty ? "未命名标题" : heading.entry.title)
+                        .fontWeight(heading.entry.level <= 2 ? .medium : .regular)
+                }
                     .lineLimit(2)
                     .padding(.leading, CGFloat(max(0, heading.entry.level - 1)) * 11)
                     .frame(maxWidth: .infinity, minHeight: 26, alignment: .leading)

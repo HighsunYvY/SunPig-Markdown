@@ -7,7 +7,18 @@ import WebKit
 /// One handler per document. The WebKit page never receives a file URL.
 @MainActor
 final class LocalResources: NSObject, WKURLSchemeHandler {
-    var documentFolder: URL?
+    var documentFolder: URL? {
+        didSet { if oldValue != documentFolder { resetData() } }
+    }
+    private(set) var snapshot = [String: Data]()
+    private var frozenSize = 0
+    private var revision = 0
+
+    func resetData() {
+        revision += 1
+        snapshot.removeAll()
+        frozenSize = 0
+    }
     nonisolated static let maxImageBytes = 24 * 1024 * 1024
     private nonisolated static let maxChartBytes = 4 * 1024 * 1024
     private static let editorOrigin = "sunpig://app"
@@ -47,6 +58,8 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             }
         }
         let root = documentFolder
+        let generation = revision
+        let relative = chartData ? String(parts.path.dropFirst()).precomposedStringWithCanonicalMapping : ""
         let key = ObjectIdentifier(task)
         let loader = Task.detached(priority: .userInitiated) {
             try Self.read(parts, documentFolder: root)
@@ -60,6 +73,16 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
                 let resource = try result.get()
                 guard url.scheme != "sunpig-asset" || root == documentFolder else {
                     throw URLError(.cancelled)
+                }
+                if chartData {
+                    guard generation == revision else { throw URLError(.cancelled) }
+                    if snapshot[relative] == nil {
+                        guard snapshot.count < 128, frozenSize+resource.data.count <= 64*1024*1024 else {
+                            throw URLError(.dataLengthExceedsMaximum)
+                        }
+                        snapshot[relative] = resource.data
+                        frozenSize += resource.data.count
+                    }
                 }
                 let headers = [
                     "Content-Type": resource.contentType,
@@ -128,13 +151,104 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
                   let expected = UTType(filenameExtension: ext), let mime = expected.preferredMIMEType else {
                 throw URLError(.noPermissionsToReadFile)
             }
-            let bytes = try readFile(root, path: path)
-            try Task.checkCancellation()
-            _ = try checkedImage(bytes, expected: expected)
-            return Resource(data: bytes, contentType: mime)
+            var width: Int?
+            if let query = parts.queryItems {
+                guard query.count == 1, query.first?.name == "printWidth",
+                      let value = Int(query.first?.value ?? ""), (1...4096).contains(value) else {
+                    throw URLError(.badURL)
+                }
+                width = value
+            }
+            return try image(root, path: path, type: expected, mime: mime, width: width)
         default:
             throw URLError(.unsupportedURL)
         }
+    }
+
+    // Cache only validated metadata for large bitmaps. ImageIO thumbnails are
+    // generated off the main actor, with strict per-entry and total byte caps.
+    // Device, inode and both timestamps identify an exact open file version.
+    private final class CachedImage: NSObject {
+        let dimensions: CGSize
+        let bytes: Data?
+        let type: String
+        init(_ dimensions: CGSize, _ resource: Resource) {
+            self.dimensions = dimensions
+            bytes = resource.data.count <= 2*1024*1024 ? resource.data : nil
+            type = resource.contentType
+        }
+    }
+    private nonisolated(unsafe) static let images: NSCache<NSString, CachedImage> = {
+        let cache = NSCache<NSString, CachedImage>()
+        cache.countLimit = 160
+        cache.totalCostLimit = 18*1024*1024
+        return cache
+    }()
+
+    private nonisolated static func image(_ root: URL, path: String, type: UTType, mime: String, width: Int?) throws -> Resource {
+        let dir = Darwin.open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard dir >= 0 else { throw ImageError.directory }
+        defer { Darwin.close(dir) }
+        let file = Darwin.openat(dir, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+        guard file >= 0 else { throw ImageError.read }
+        let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(file,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size > 0,
+              info.st_size <= maxImageBytes else { throw ImageError.size }
+        let key = "\(info.st_dev):\(info.st_ino):\(info.st_size):\(info.st_mtimespec.tv_sec):\(info.st_mtimespec.tv_nsec):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec):\(type.identifier):\(width ?? 0)" as NSString
+        let cached = images.object(forKey: key)
+        if let cached, let bytes = cached.bytes { return Resource(data: bytes, contentType: cached.type) }
+        let bytes = try readBytes(handle, count: Int(info.st_size))
+        try Task.checkCancellation()
+        let original = Resource(data: bytes, contentType: mime)
+        if let cached, width == nil, cached.dimensions.width > 0 { return original }
+        let (source, _) = try checkedImage(bytes, expected: type)
+        let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        let w = props?[kCGImagePropertyPixelWidth] as? Int ?? 1
+        let h = props?[kCGImagePropertyPixelHeight] as? Int ?? 1
+        let orientation = props?[kCGImagePropertyOrientation] as? Int ?? 1
+        let size = orientation >= 5 ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+        var result = original
+        if let width, size.width > CGFloat(width) * 1.25 {
+            let maxSide = Int(ceil(max(size.width,size.height)*CGFloat(width)/size.width))
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: maxSide,
+                kCGImageSourceShouldCacheImmediately: true]
+            if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let alpha = thumbnail.alphaInfo
+                let opaque = alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast
+                let output: UTType = opaque ? .jpeg : .png
+                let encoded = NSMutableData()
+                if let destination = CGImageDestinationCreateWithData(encoded, output.identifier as CFString, 1, nil) {
+                    CGImageDestinationAddImage(destination, thumbnail,
+                                              [kCGImageDestinationLossyCompressionQuality: 0.88] as CFDictionary)
+                    if CGImageDestinationFinalize(destination), encoded.length < bytes.count {
+                        result = Resource(data: encoded as Data, contentType: output.preferredMIMEType!)
+                    }
+                }
+            }
+        }
+        let entry = CachedImage(size, result)
+        images.setObject(entry, forKey: key, cost: entry.bytes?.count ?? 128)
+        return result
+    }
+
+    nonisolated static func imageBytes(_ root: URL, path: String) throws -> (data: Data, mime: String) {
+        let ext = (path as NSString).pathExtension.lowercased()
+        guard ProjectAssets.safe(path), ext == "jpeg" || imageExtensions.contains(ext),
+              let type = UTType(filenameExtension: ext), let mime = type.preferredMIMEType else { throw ImageError.invalid }
+        let resource = try image(root, path: path, type: type, mime: mime, width: nil)
+        return (resource.data, resource.contentType)
+    }
+
+    nonisolated static func chartBytes(_ root: URL, path: String) throws -> Data {
+        guard ProjectAssets.safe(path), ["csv","tsv","json","jsonl"].contains((path as NSString).pathExtension.lowercased()) else {
+            throw URLError(.badURL)
+        }
+        let bytes = try readChartData(root, path: path)
+        guard !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else { throw URLError(.badURL) }
+        return bytes
     }
 
     private nonisolated static func checkedImage(_ data: Data, expected: UTType? = nil) throws
@@ -275,7 +389,10 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             throw URLError(.cannotOpenFile)
         }
         if chartData { try checkChartEntry(fd) }
-        let size = Int(info.st_size)
+        return try readBytes(handle, count: Int(info.st_size))
+    }
+
+    private nonisolated static func readBytes(_ handle: FileHandle, count size: Int) throws -> Data {
         var data = Data(capacity: size)
         while data.count < size {
             try Task.checkCancellation()

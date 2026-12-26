@@ -4,6 +4,31 @@ import type { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
 import { blockInsertionPoint } from "../format";
 
+// A blank insertion must work without any local files. Mark every example
+// in the document itself so readers cannot mistake it for a measurement.
+function starter(kind: string) {
+  let spec = "";
+  let data: string;
+  switch (kind) {
+    case "line": case "area":
+      data="轮次,方案 A,方案 B\n1,12,16\n2,18,19\n3,17,23\n4,25,26\n5,24,31"; break;
+    case "scatter":
+      data="时长,得分\n1,12\n2,19\n3,14\n4,22\n6,26\n7,20\n8,32";break;
+    case "heatmap": case "confusion":
+      data="预测,实际,数量\nA,A,42\nB,A,4\nA,B,7\nB,B,47";break;
+    case "histogram": data="左界,右界,频数\n0,10,3\n10,20,9\n20,30,14\n30,40,7\n40,50,2";break;
+    case "box": data="组别,下须,Q1,中位数,Q3,上须\nA,8,12,17,21,29\nB,13,15,22,28,31";break;
+    case "interval":
+      spec="interval: { low: 最小, high: 最大, kind: range, label: 观测范围 }\n";
+      data="组别,均值,最小,最大\nA,24,18,28\nB,32,30,35\nC,29,25,32";break;
+    case "paired": data="样本,前,后\nA,20,23\nB,18,25\nC,26,24\nD,23,27";break;
+    case "timeline": data="任务,开始,结束\n采集,0,3\n清洗,2,6\n分析,6,8\n验证,7,10";break;
+    case "table":data="组别,样本量,均值\n对照,48,12.8\n实验,46,14.5";break;
+    default: data="类别,数量\nA,42\nB,26\nC,21\nD,11";
+  }
+  return "title: 示例数据\n"+spec+"data: |\n  "+data.replaceAll("\n","\n  ");
+}
+
 export function insertChart(view: EditorView, kind: string, path?: string): string | undefined {
   const {state} = view, {doc} = state;
   if (state.readOnly || !/^(line|column|bar|scatter|pie|donut|table|interval|area|heatmap|confusion|histogram|box|paired|timeline)$/.test(kind)) return;
@@ -50,13 +75,13 @@ export function insertChart(view: EditorView, kind: string, path?: string): stri
   if (from === to) from = to = blockInsertionPoint(state, from);
   const data = path ? "source: " + JSON.stringify(path) : state.sliceDoc(from, to);
   if (/^ {0,3}`{3,}/m.test(data)) return "请勿跨越代码围栏选择数据。";
-  const body = data || "source: data.csv";
+  const body = data || starter(kind);
   const open = (from > doc.lineAt(from).from ? "\n" : "") + "```chart " + kind + "\n";
   const close = (body.endsWith("\n") ? "" : "\n") + "```";
   const atBreak = to < doc.length && to === doc.lineAt(to).to;
   const insert = open + body + close + (atBreak ? "" : "\n");
-  const anchor = data ? from + insert.length + Number(atBreak) : from + open.length;
-  view.dispatch({changes: {from, to, insert}, selection: {anchor, head: data ? anchor : anchor + body.length},
+  const anchor = from + insert.length + Number(atBreak);
+  view.dispatch({changes: {from, to, insert}, selection: {anchor},
     scrollIntoView: true, userEvent: "input.format", annotations: isolateHistory.of("full")});
   view.focus();
 }

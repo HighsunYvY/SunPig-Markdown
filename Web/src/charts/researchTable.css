@@ -9,15 +9,15 @@
     padding-inline:4px; font-size:12px;
   }
 }
-:root:not([data-mode=pdf]) .prose table.sp-data-table {table-layout:auto}
-:root:not([data-mode=pdf]) .prose table.sp-data-table td.sp-number,
-:root:not([data-mode=pdf]) .prose table.sp-compact-table.sp-data-table td {
+.prose:not([data-design]) table.sp-data-table {table-layout:auto}
+.prose:not([data-design]) table.sp-data-table td.sp-number,
+.prose:not([data-design]) table.sp-compact-table.sp-data-table td {
   white-space:pre; overflow-wrap:normal;
 }
-:root:not([data-pdf=academic]) .prose table.sp-data-table th.sp-col-group {
+.prose:not([data-design=academic]) table.sp-data-table th.sp-col-group {
   padding-block:5px;border-bottom-color:var(--hair);
 }
-:root:not([data-pdf=academic]) .prose table.sp-data-table thead tr + tr th {padding-top:5px}
+.prose:not([data-design=academic]) table.sp-data-table thead tr + tr th {padding-top:5px}
 [data-pdf=academic] .prose table.sp-data-table .sp-best {
   font-family:var(--bold-serif);font-weight:700;
 }

@@ -18,7 +18,7 @@
   white-space: normal;
 }
 @media screen and (prefers-color-scheme: dark) {
-  :root:not([data-mode=pdf]) figure.sp-chart {
+  :root:not([data-mode=pdf]) :is(#editor,#reader) figure.sp-chart:not(.sp-sheet *) {
     --series-0: #56acff;
     --series-1: #afc4b9;
     --series-2: #b58aff;
@@ -100,10 +100,36 @@
 .sp-chart .sp-tip-x { font-weight: 550; margin-bottom: 3px }
 .sp-chart .sp-tip-line b { font-weight: 550; margin-left: auto; padding-left: 9px }
 .sp-chart .sp-chart-error { border-left: 2px solid var(--marker); padding: 5px 12px; color: var(--muted) }
-:root:not([data-pdf=academic]) .prose table.sp-data-table .sp-number { text-align: right; font-variant-numeric: tabular-nums }
+.prose:not([data-design=academic]) table.sp-data-table .sp-number { text-align: right; font-variant-numeric: tabular-nums }
 .prose table.sp-data-table caption { text-align: left; padding-bottom: 6px }
 .prose table.sp-data-table td { white-space: pre-wrap }
 :root:not([data-mode=pdf]) :is(.sp-chart,.sp-panel):has(> .sp-plot[style*="min-width"]) { overflow-x: auto }
 #editor .sp-block > figure.sp-chart:only-child { margin-block: 0 }
 [data-mode=pdf] .prose figure.sp-chart { margin: 10pt 0 }
 [data-pdf=academic] .prose figure.sp-chart { margin: 9pt 2%; text-align: left }
+
+/* Use staggered lightness and redundant line/point keys in print.
+   The Original screen and export palette stays unchanged. */
+[data-pdf=academic] .prose figure.sp-chart {
+  --series-0: #143951;
+  --series-1: #a87031;
+  --series-2: #614481;
+  --series-3: #448474;
+  --series-4: #86283f;
+  --series-5: #477da7;
+  --series-6: #6e5208;
+  --series-7: #383a44;
+  --series-8: #bc6452;
+  --muted: #444;
+  --marker: #676767;
+}
+[data-pdf=academic] .sp-chart svg.sp-stroke-key { width: 28px; height: 12px; flex: none }
+[data-pdf=academic] .sp-chart .sp-zero { stroke:#777; stroke-width:1.1 }
+[data-pdf=academic] .sp-chart .sp-grid { stroke:#d8d8d8 }
+[data-pdf=academic] .prose figure.sp-chart figcaption {
+  font: 9.8pt/13pt KaTeX_Main, "Songti SC", serif;
+  color: var(--ink);
+}
+
+.sp-fix-chart { display:inline-block; margin-left:8px; color:var(--link); font-weight:500;
+  text-decoration:underline; border:0; background:none; padding:0; cursor:pointer }

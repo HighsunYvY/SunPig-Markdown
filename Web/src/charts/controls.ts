@@ -33,6 +33,7 @@ async function send(kind:"tsv"|"png",data:string) {
 
 export function attach(section:HTMLElement, result:Result, options:Options, figure:HTMLElement|undefined,
                        initialTable:boolean, line:string) {
+  section.dataset.line=line;
   const bar=html("div","sp-plot-tools");
   bar.setAttribute("role","group");
   bar.setAttribute("aria-label","图表操作");
@@ -46,7 +47,9 @@ export function attach(section:HTMLElement, result:Result, options:Options, figu
   function renderTable() {
     const multi=sheet.rows.length>size;
     const table=researchTable(options,sheet,multi ? {start:page*size,size} : undefined);
-    table.dataset.line=line;
+    table.dataset.line=section.dataset.line;
+    const previous = holder.querySelector("caption");
+    if (previous && table.caption) table.caption.replaceWith(previous);
     prepareTable(table);
     holder.replaceChildren(table);
     if (multi) {
@@ -118,5 +121,5 @@ export function attach(section:HTMLElement, result:Result, options:Options, figu
     const data=await picture(figure);
     if (figure.isConnected && !figure.hidden) await send("png",data);
   });
-  action("edit","编辑源码",()=>{window.dispatchEvent(new CustomEvent("sunpigEditChart",{detail:line}));});
+  action("edit","编辑源码",()=>{window.dispatchEvent(new CustomEvent("sunpigEditChart",{detail:section.dataset.line}));});
 }

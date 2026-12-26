@@ -14,6 +14,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
 import { addImageHandle } from "./imageSize";
+import { folding } from "./writingTools";
 import { disposeCharts, showCharts } from "./charts/bridge";
 
 type Render = (fragment: string) => string;
@@ -77,6 +78,10 @@ class FragmentWidget extends WidgetType {
     if (!this.block && first?.tagName === "P") el.append(...Array.from(first.childNodes));
     else el.append(template.content);
     if (!el.hasChildNodes()) el.textContent = this.source;
+    if (this.block && el.querySelector(".sp-diagram-source")) {
+      void import("./diagrams").then(m => m.showDiagrams(el)).then(() => view.requestMeasure())
+        .catch(() => { el.textContent = this.source; view.requestMeasure(); });
+    }
     if (this.block && el.querySelector(".sp-chart-source")) {
       void showCharts(el, false, () => view.requestMeasure()).catch(() => {
         el.textContent = this.source;
@@ -438,7 +443,7 @@ const insertionCaret = layer({
 
 // Keep Markdown's emphasis, heading and link styles identical across appearances.
 const source = [
-  EditorView.editorAttributes.of({class: "sp-source"}),
+  folding, EditorView.editorAttributes.of({class: "sp-source"}),
   syntaxHighlighting(HighlightStyle.define(defaultHighlightStyle.specs, {themeType: "light"})),
   syntaxHighlighting(HighlightStyle.define([
     ...defaultHighlightStyle.specs.filter(rule => !rule.color),

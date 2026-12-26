@@ -110,7 +110,14 @@ function draw(figure:HTMLElement, panels:Panel[], o:Options, width:number, pdf:b
 
 function problem(el:HTMLElement,error:unknown) {
   const text=error instanceof Error ? error.message : "请检查图表数据。";
-  el.replaceChildren(html("div","sp-chart-error",text));
+  const note = html("div","sp-chart-error",text);
+  el.replaceChildren(note);
+  if (el.closest("#reader") && !el.closest("[data-mode=pdf]")) {
+    const edit = html("button","sp-fix-chart","检查源码");
+    edit.type = "button";
+    edit.onclick = () => window.dispatchEvent(new CustomEvent("sunpigEditChart",{detail:el.dataset.line}));
+    note.append(edit);
+  }
 }
 
 function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, shared:boolean,
@@ -124,7 +131,15 @@ function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, share
     }
     if (width===last) return;
     last=width;
-    try { draw(figure,panels,o,width,pdf,shared,extra); }
+    // Captions can be numbered and linked after hydration. Resizing only
+    // changes the plot geometry. Keep the same label and target elements.
+    const captions = [...figure.querySelectorAll("figcaption")];
+    try {
+      draw(figure,panels,o,width,pdf,shared,extra);
+      if (captions.length) figure.querySelectorAll("figcaption").forEach((el,i)=>{
+        if (captions[i]) el.replaceWith(captions[i]);
+      });
+    }
     catch (e) { if (pdf) throw e; problem(figure,e); }
     changed?.();
   };
@@ -143,12 +158,13 @@ function printable(figure:HTMLElement, result:Result, panels:Panel[], shared:boo
   // Give the existing paginator ordinary figure siblings. A tall grid can
   // break between rows and never through a plot, just like separate figures.
   const parts:HTMLElement[]=[];
+  const maxHeight = Number(figure.closest<HTMLElement>("article")?.dataset.graphHeight) || 880;
   const perRow=figure.clientWidth>=580 ? 2 : 1;
   if (panels.length > perRow && panels.length <= perRow * 2) {
     // If both rows fit together keep their single shared key. Taller grids
     // use independent PDF blocks, with context repeated after a page break.
     paint(figure,panels,result.o,true,shared,extra);
-    if (figure.offsetHeight <= 880) return;
+    if (figure.offsetHeight <= maxHeight) return;
   }
   for (let i=0; i<panels.length; i+=perRow) {
     const group=panels.slice(i,i+perRow);
@@ -162,7 +178,13 @@ function printable(figure:HTMLElement, result:Result, panels:Panel[], shared:boo
     }
     try {
       paint(element,group,o,true,shared,extra);
-      if (element.offsetHeight>880) throw Error("图表高度超出单页范围，请减少分类或缩短标签。");
+      if (element.offsetHeight>maxHeight) {
+        const scale = (maxHeight-3)/element.offsetHeight;
+        if (scale < 0.7) throw Error("图表高度超出单页范围，请改为纵向、减少分类或缩短标签。");
+        element.style.width = element.clientWidth+"px";
+        element.style.zoom = String(scale);
+        element.style.marginInline = "auto";
+      }
     } catch (e) { problem(element,e); }
   }
 }
@@ -174,6 +196,7 @@ export async function mount(slots:HTMLTemplateElement[],pdf:boolean,scope:ChartS
     const figure=html("figure","sp-chart");
     figure.dataset.line=line;
     const live=!!slot.closest("#editor");
+    const staticPage=!!slot.closest("[data-static-export]");
     let target:HTMLElement=slot;
     try {
       const spec=parseOptions(slot.dataset.kind ?? "",slot.content.textContent ?? "");
@@ -185,12 +208,15 @@ export async function mount(slots:HTMLTemplateElement[],pdf:boolean,scope:ChartS
       const panels:Panel[]=graph ? result.panels.map(({o,sheet})=>({
         o,sheet,model:extras.has(o.type) ? undefined : plot(o,sheet)
       })) : [];
+      if (pdf && slot.closest("[data-pdf=academic]")) {
+        for (const panel of panels) if (panel.model) panel.model.academic = true;
+      }
       alignScatter(panels.flatMap(p=>p.model && p.o.type==="scatter" ? [p.model] : []));
       alignScales(panels);
       const shared=graph && shareLegend(o,panels);
       const [extra,controls]=await Promise.all([
         panels.some(p=>!p.model) ? import("./extensions").then(m=>m.extension) : undefined,
-        !pdf && !live ? import("./controls") : undefined
+        !pdf && !live && !staticPage ? import("./controls") : undefined
       ]);
       if (!slot.isConnected || scope.closed) return;
       const options=graph ? {...o,title:undefined,caption:undefined} : o;
@@ -211,6 +237,7 @@ export async function mount(slots:HTMLTemplateElement[],pdf:boolean,scope:ChartS
         slot.replaceWith(...(graph?[figure]:[]),...(data?[data]:[]));
         target=figure;
         if (graph && pdf) printable(figure,result,panels,shared,extra);
+        else if(graph && staticPage) paint(figure,panels,o,true,shared,extra);
         else if (graph) paint(figure,panels,o,false,shared,extra,changed);
       }
     } catch (e) {

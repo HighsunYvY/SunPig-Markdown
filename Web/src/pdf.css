@@ -1,12 +1,13 @@
 /* WebKit measures and captures the same screen layout. Keep the article
    anchored at (0, 0), including when the first block has a top margin. */
 [data-mode=pdf] body {overflow:auto}
+[data-mode=pdf] .sp-outside-capture {visibility:hidden!important}
 [data-mode=pdf] :is(#workspace,#reader) {display:block;height:auto;overflow:visible}
-[data-mode=pdf] #reader .prose {
+[data-mode=pdf] :is(#reader,.print-body) .prose {
   display:flow-root;width:var(--paper-width);max-width:none;margin:0;padding:0;
 }
-[data-mode=pdf] #reader .prose > :first-child {margin-top:0}
-[data-mode=pdf] #reader .prose > :last-child {margin-bottom:0}
+[data-mode=pdf] :is(#reader,.print-body) .prose > :first-child {margin-top:0}
+[data-mode=pdf] :is(#reader,.print-body) .prose > :last-child {margin-bottom:0}
 [data-mode=pdf] .prose pre {overflow:visible}
 [data-mode=pdf] .prose .math-block {overflow:visible}
 [data-mode=pdf] .prose img {max-height:var(--paper-height);object-fit:contain}
@@ -17,7 +18,7 @@
   display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;row-gap:.6em;
 }
 /* Academic changes only the fresh PDF column, never the editing surface. */
-[data-pdf=academic] #reader .prose {
+[data-pdf=academic] :is(#reader,.print-body) .prose {
   --ink:#151515;
   --link:var(--ink);
   --code-bg:#f5f5f5;
@@ -40,14 +41,14 @@
 [data-pdf=academic] .prose :is(h1,h2,h3,h4,h5,h6) {
   margin:13pt 0 5pt;letter-spacing:normal;line-height:1.25;
 }
-[data-pdf=academic] .prose h1 {font-size:17pt}
-[data-pdf=academic] .prose h2 {font-size:15pt}
-[data-pdf=academic] .prose h3 {font-size:12.4pt}
-[data-pdf=academic] .prose :is(h4,h5,h6) {font-size:11pt}
+[data-pdf=academic] .prose h1 {font-size:calc(17pt * var(--head-factor,1))}
+[data-pdf=academic] .prose h2 {font-size:calc(15pt * var(--head-factor,1))}
+[data-pdf=academic] .prose h3 {font-size:calc(12.4pt * var(--head-factor,1))}
+[data-pdf=academic] .prose :is(h4,h5,h6) {font-size:calc(11pt * var(--head-factor,1))}
 [data-pdf=academic] .pdf-section-number {margin-right:1em}
 
 [data-pdf=academic] .prose .pdf-title {
-  font:700 23.5pt/1.2 KaTeX_Main,"FZXiaoBiaoSong-B05","Songti SC",serif;
+  font:700 calc(23.5pt * var(--head-factor,1))/1.2 KaTeX_Main,"FZXiaoBiaoSong-B05","Songti SC",serif;
   text-align:center;margin:0 0 10pt;
 }
 [data-pdf=academic] .prose .pdf-title:has(+ .pdf-subtitle) {margin-bottom:2pt}
@@ -72,7 +73,7 @@
   position:absolute;right:0;top:50%;transform:translateY(-50%);white-space:nowrap;
 }
 
-[data-pdf=academic] .prose img {max-height:245mm;object-fit:contain;border-radius:0}
+[data-pdf=academic] .prose img {max-height:var(--paper-height);object-fit:contain;border-radius:0}
 [data-pdf=academic] .prose figure {margin:9pt 2%;text-align:center}
 [data-pdf=academic] .prose :is(figcaption,.sp-table-caption) {
   color:var(--ink);text-align:center;text-indent:0;font-size:9.8pt;line-height:13pt;

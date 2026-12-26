@@ -8,8 +8,8 @@
 .sp-chart svg text.sp-heat-value { font-weight: 500; fill: #000 }
 .sp-chart svg text.sp-heat-value.deep { fill: #fff }
 @media screen and (prefers-color-scheme: dark) {
-  :root:not([data-mode=pdf]) .sp-chart svg text.sp-heat-value { fill: #fff }
-  :root:not([data-mode=pdf]) .sp-chart svg text.sp-heat-value.bright { fill: #000 }
+  :root:not([data-mode=pdf]) .prose:not([data-design]) .sp-chart svg text.sp-heat-value { fill: #fff }
+  :root:not([data-mode=pdf]) .prose:not([data-design]) .sp-chart svg text.sp-heat-value.bright { fill: #000 }
 }
 /* Interval endpoints and quartiles describe one observation. They do not
    denote separate colour series in the inspection popup. */

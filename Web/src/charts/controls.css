@@ -23,3 +23,7 @@
 .sp-pages button { color:var(--ink); cursor:pointer }
 .sp-pages button:disabled { opacity:.45; cursor:default }
 .sp-rows { scroll-margin-block-start:34px }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-plot-tools { transition:none }
+}

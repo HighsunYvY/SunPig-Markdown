@@ -23,6 +23,39 @@ function metric(model: Plot) {
   return configFor(o,model.series[0].key ?? "");
 }
 
+// On paper a hue can disappear entirely. Use the same dash sequence for
+// the key and the plotted line. Respect explicit styles (including raw runs).
+function linePattern(model: Plot, index: number) {
+  const s = model.series[index];
+  if (model.academic && !model.options.lines && model.series.length > 2) {
+    return ["none", "7 4", "1 4", "8 3 1 3", "3 3", "11 3 3 3",
+      "2 3 2 6", "8 3 1 3 1 3", "12 5"][index % 9];
+  }
+  return s.line === "dashed" ? "6 5" : s.line === "dotted" ? "1 4.5" : "none";
+}
+
+// Authors may deliberately ask for several identical solid trend lines.
+// Distinguish those printed series with sparse symbols on measured points.
+function printSymbol(model: Plot, i: number) {
+  const s = model.series[i];
+  if (!model.academic || model.options.type !== "line" || s.line === "faint") return false;
+  return model.series.some((other,j) => j !== i && other.line !== "faint" &&
+    linePattern(model,j) === linePattern(model,i));
+}
+
+function printKey(model: Plot, i: number) {
+  const series = model.series[i];
+  const key = svg("svg", {class: "sp-stroke-key", viewBox: "0 0 28 12", "aria-hidden": "true"});
+  key.append(svg("path", {d:"M1 6H27", stroke: color(series.color ?? i), "stroke-linecap":"round",
+    "stroke-width": series.line === "faint" ? 1.25 : 2, "stroke-dasharray":linePattern(model, i),
+    opacity: series.line === "faint" ? .34 : 1}));
+  if (printSymbol(model,i)) {
+    key.append(svg("path", {d:shape((series.color ?? i)%9,14,6,3.3), fill:color(series.color ?? i),
+      stroke:"var(--surface)", "stroke-width":.6}));
+  }
+  return key;
+}
+
 export function legend(model: Plot) {
   const {series, options: o} = model;
   const keys = html("div","sp-legend");
@@ -35,7 +68,7 @@ export function legend(model: Plot) {
       symbol.classList.remove("dashed");
       symbol.classList.add(s.line ?? "solid");
     }
-    item.append(symbol,html("span","",s.name));
+    item.append(isLine && model.academic ? printKey(model,i) : symbol,html("span","",s.name));
     keys.append(item);
   });
   if (o.size && model.sizes) {
@@ -356,6 +389,10 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
     : n>200 ? 2.2 : 4.2;
   layers.forEach(({s,i:j})=>{
     let d="", dots="", hollow="", previous="", errors="", length=0;
+    const addSymbol = printSymbol(model,j);
+    const interval = Math.max(1,Math.ceil(n/6));
+    const phase = Math.floor(((s.color ?? j)*.382 % 1) * interval);
+    let printMarks = "";
     const endRun=()=>{
       if (!points && n>28 && length===1) dots+="M"+previous+"h0";
       length=0;
@@ -365,6 +402,7 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
       if (v===null) return endRun();
       const p=px(positions[i]),q=px(y(s.ends?.[i] ?? v));
       previous=p+" "+q;
+      if(addSymbol && i % interval === phase) printMarks+=shape((s.color ?? j)%9,p,q,3.3);
       if (!points) d+=(length++?"L":"M")+previous;
       if (symbols) {
         const path=shape(s.color ?? j,p,q,markRadius(i));
@@ -377,10 +415,12 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
     });
     endRun();
     const stroke=color(s.color ?? j),faint=s.line==="faint";
-    const dash=s.line==="dashed"?"6 5":s.line==="dotted"?"1 4.5":"none";
+    const dash = linePattern(model, j);
     if (errors) canvas.append(svg("path",{d:errors,fill:"none",stroke,"stroke-width":1.3,opacity:.85}));
     if (d) canvas.append(svg("path",{d,fill:"none",stroke,"stroke-width":faint?1.15:area?1.6:2.3,
-      "stroke-linecap":"round","stroke-linejoin":"round","stroke-dasharray":dash,opacity:faint?.27:1}));
+      "stroke-linecap":"round","stroke-linejoin":"round","stroke-dasharray":dash,opacity:faint ? (model.academic ? .34 : .27) : 1}));
+    if (printMarks) front.push(svg("path",{d:printMarks, fill:stroke, stroke:"var(--surface)",
+      "stroke-width":.6, class:"sp-print-marks"}));
     if (symbols) {
       const attrs={class:"sp-points","data-symbol":s.color ?? j,"stroke-linejoin":"round"};
       if (dots) front.push(svg("path",{...attrs,d:dots,fill:stroke,opacity:.92,

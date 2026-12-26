@@ -1,24 +1,51 @@
 import "./pdf.css";
-import { pdfChecks } from "./pdfChecks";
+import { pdfChecks,glyphSamples } from "./pdfChecks";
 import { fitEquation, fitInlineMath, fitMath } from "./pdfMath";
-import { keep, pageBreaks, size, type Band, type Piece, type Slice } from "./pageBreaks";
+import { keep, pageBreaks, size, type Band, type Piece, type Slice, type BreakCache } from "./pageBreaks";
 import type { Heading } from "./render";
-export { prepareAcademic } from "./pdfStyle";
+import type {PDFLayout} from "./layout";
 
-export type PDFLayout = {
-  style: "original" | "academic"; request: number; widthMM: number; heightMM: number; compact: boolean;
-};
+// Measurements remain local to one WKWebView. Invalidate on any layout or
+// typeface change. Only stable text and cell metrics can enter the cache.
+const solver:BreakCache={};
+type Ink=Band & {line:number};
+const metrics = new Map<string,Ink[]>();
+let memory=0, styleKey="";
+export function clearLayout() {
+  solver.last=undefined;metrics.clear();memory=0;styleKey="";
+}
+function key(block: Element, box:DOMRect, height:number) {
+  if(box.height<66 || block.matches("figure,.math-block,.sp-contents-entry") ||
+    block.querySelector("svg,img,.math-inline,.math-block,input,video"))return "";
+  const line=lineOf(block);
+  const markup=block.outerHTML;
+  if(markup.length>512*1024)return "";
+  return [box.width,box.height,height,
+    markup.replace(/ data-line="(\d+)"/g,(_,n)=>' data-line="'+(Number(n)-line)+'"')].join(":");
+}
+function remember(id:string,bands:Ink[]) {
+  if(!id || !bands.length || metrics.has(id))return;
+  const units=id.length+bands.length*24;
+  if(units>700_000)return;
+  while(memory+units>2_500_000 || metrics.size>1024) {
+    const oldest=metrics.keys().next().value!;
+    memory-=oldest.length+metrics.get(oldest)!.length*24;metrics.delete(oldest);
+  }
+  metrics.set(id,bands);memory+=units;
+}
 
 const heading = "h1,h2,h3,h4,h5,h6";
-const keepWithNext = heading + ",.sp-table-caption,.pdf-subtitle,.pdf-byline,hr";
-const atomic = "img,figure,.math-inline,.math-block,tr,input,hr," + keepWithNext;
+const keepWithNext = heading + ",.sp-table-caption,.pdf-subtitle,.pdf-byline,hr,.sp-contents-title,dt";
+const atomic = "img,figure,.math-inline,.math-block,tr,input,hr,.sp-cover,.sp-contents-entry," + keepWithNext;
 const lineOf = (el: Element) => Number(el.getAttribute("data-line")) || 1;
 
 // A line can contain many text runs (syntax highlighting, links, emphasis).
 // Coalesce overlapping ink first. Place cuts in the middle of the leading,
 // leaving backgrounds, quote rules and inline accents on the correct side.
 function lines(block: Element, height: number) {
-  type Ink = Band & { line: number };
+  const box=block.getBoundingClientRect(), id=key(block,box,height);
+  const cached=id && metrics.get(id);
+  if(cached)return cached.map(b=>({top:box.top+b.top,bottom:box.top+b.bottom,line:lineOf(block)+b.line}));
   const bands: Ink[] = [];
   const code = block.matches("pre");
   let codeLine = lineOf(block) + (block.hasAttribute("data-fence") ? 1 : 0);
@@ -76,6 +103,7 @@ function lines(block: Element, height: number) {
     if (last && band.top < last.bottom) last.bottom = Math.max(last.bottom, band.bottom);
     else rows.push(band);
   }
+  if(id)remember(id,rows.map(b=>({top:b.top-box.top,bottom:b.bottom-box.top,line:b.line-lineOf(block)})));
   return rows;
 }
 
@@ -83,7 +111,7 @@ function lines(block: Element, height: number) {
 // page may be reduced by at most 15%. Never float later text past an image.
 function imageFit(figure: Element, available: number, minScale: number) {
   const img = figure.querySelector("img");
-  if (!img?.naturalWidth) return;
+  if (!img?.naturalWidth || figure.querySelector(".sp-photos") || (minScale && img.hasAttribute("width"))) return;
   const box = img.getBoundingClientRect();
   const room = Math.floor(available - (figure.getBoundingClientRect().height - box.height) - 2);
   if (room < 1 || room >= box.height || room < minScale * box.height) return;
@@ -172,7 +200,10 @@ function measure(article: HTMLElement, height: number) {
       // A source boundary in a list or quote is cheaper than splitting
       // an individual item. Prefer blank lines in code, even after wrapping.
       const boundary = code ? gap > 17 : rows[i - 1].line !== line;
-      penalty = single ? keep : boundary ? 8 : inside;
+      const item=block.matches("ul,ol,blockquote");
+      const exposed=item && !boundary &&
+        (i===1 || i===rows.length-1 || rows[i-2]?.line!==line || rows[i+1]?.line!==line);
+      penalty = (single && !(item && boundary)) || exposed ? keep : boundary ? 8 : inside;
     }
     segment(bounds.bottom);
   }
@@ -181,12 +212,20 @@ function measure(article: HTMLElement, height: number) {
     const head = table.tHead;
     const rows = [...table.tBodies].flatMap(body => [...body.rows]);
     if (!head || !rows.length) return add(table, bounds, penalty);
-    const header = {top: bounds.top, bottom: pixel(rows[0].getBoundingClientRect().top)};
+    const start=table.getBoundingClientRect(), htmlKey=key(table,start,height), id=htmlKey&&"table:"+htmlKey;
+    let cells=id && metrics.get(id);
+    if(!cells || cells.length!==rows.length) {
+      cells=rows.map((row,i)=>{
+        const rect=row.getBoundingClientRect();
+        return {top:rect.top-start.top,bottom:rect.bottom-start.top,line:i};
+      });
+      remember(id,cells);
+    }
+    const header = {top: bounds.top, bottom: pixel(start.top+cells[0].top)};
     if (size(header) <= 0 || size(header) >= height / 2) return add(table, bounds, penalty);
     for (let i = 0; i < rows.length; i++) {
-      const rect = rows[i].getBoundingClientRect();
-      const top = pixel(rect.top);
-      const bottom = i + 1 === rows.length ? bounds.bottom : pixel(rect.bottom);
+      const top = pixel(start.top+cells[i].top);
+      const bottom = i + 1 === rows.length ? bounds.bottom : pixel(start.top+cells[i].bottom);
       const first = pieces.length;
       const isolated = i === 1 || i === rows.length - 1;
       add(rows[i], {top, bottom}, i ? (isolated ? 500 : 15) : penalty, header);
@@ -214,7 +253,7 @@ function measure(article: HTMLElement, height: number) {
     if (block instanceof HTMLTableElement) tableRows(block, bounds, penalty);
     else add(block, bounds, penalty);
     if (pieces.length === first) continue;
-    if (forced) pieces[first].force = true;
+    if (forced || block.hasAttribute("data-chapter")) pieces[first].force = true;
     else if (block.matches("figure,.math-block")) adjustable.set(bounds.top, block);
     keepNext = block.matches(keepWithNext);
     forced = false;
@@ -286,10 +325,27 @@ export function pages(article: HTMLElement, layout: PDFLayout, headings: Heading
   const {width} = article.getBoundingClientRect();
   const height = Math.floor(width * layout.heightMM / layout.widthMM);
   if (!(height > 0)) throw new Error("无法测量 PDF 的正文宽度。");
+  const key=JSON.stringify([width,height,layout.style,layout.format]);
+  if(key!==styleKey){clearLayout();styleKey=key;}
   fitContent(article, height);
   const {pieces, adjustable} = measure(article, height);
-  let slices = pageBreaks(pieces, height);
-  if (refine(slices, adjustable, height)) slices = pageBreaks(measure(article, height).pieces, height);
+  let slices = pageBreaks(pieces, height,solver);
+  if (refine(slices, adjustable, height)) slices = pageBreaks(measure(article, height).pieces, height,solver);
+
+  // Inline references start at one digit. Grow the reservation only when
+  // this document actually spans more digits. Freezing the measured width
+  // keeps page numbers stable even in custom faces with proportional digits.
+  const pageRefs = [...article.querySelectorAll<HTMLElement>('a[data-ref^="page:"]:not(.sp-missing-ref)')];
+  if (pageRefs.length) {
+    let digits = 1;
+    while (String(slices.length).length > digits) {
+      digits = String(slices.length).length;
+      for (const ref of pageRefs) ref.textContent = "第 " + "0".repeat(digits) + " 页";
+      slices = pageBreaks(measure(article, height).pieces, height, solver);
+    }
+    const widths = pageRefs.map(ref => ref.getBoundingClientRect().width);
+    pageRefs.forEach((ref, i) => { ref.style.width = widths[i] + "px"; });
+  }
 
   const tail = layout.style === "original" ? compactTail(article, slices, height, layout.compact) : undefined;
   const box = article.getBoundingClientRect();
@@ -300,7 +356,29 @@ export function pages(article: HTMLElement, layout: PDFLayout, headings: Heading
     const title = (prefix ? prefix + " " : "") + (titles.get(line) || h.textContent || "…");
     return {id: h.id, line, level: Number(h.tagName[1]), title, y: h.getBoundingClientRect().top - box.top};
   });
-  const links = [...article.querySelectorAll<HTMLAnchorElement>("a[href]")].flatMap(a => {
+  const generated=new Set([...article.querySelectorAll(".sp-contents-title,.sp-contents-entry")].map(el=>
+    Math.round(el.getBoundingClientRect().top-box.top)));
+  for(const s of slices) if(generated.has(s.top))s.generated=true;
+  const targets = [...article.querySelectorAll<HTMLElement>("[id]:not(svg,svg *)")].map(el=>
+    ({id:el.id,y:el.getBoundingClientRect().top-box.top}));
+  const destinations=new Map<string,number>();
+  for(const target of targets) {
+    let i=0,hi=slices.length;
+    while (i+1<hi) {
+      const mid=(i+hi)>>1;
+      if(slices[mid].top>Math.round(target.y))hi=mid;else i=mid;
+    }
+    if(!destinations.has(target.id))destinations.set(target.id,i+1);
+  }
+  // Both columns are reserved before measuring. A 1-to-2 digit transition
+  // cannot change line wrapping and invalidate the chosen page numbers.
+  for(const a of article.querySelectorAll<HTMLAnchorElement>('.sp-contents-entry,a[data-ref^="page:"]')) {
+    const page=destinations.get(a.getAttribute("href")?.slice(1) ?? "");
+    const span=a.querySelector(".sp-target-page");
+    if(span)span.textContent=page ? String(page) : "—";
+    else if(page)a.textContent="第 "+page+" 页";
+  }
+  const links = [...article.querySelectorAll<HTMLAnchorElement>("a[href]:not([data-local-link])")].flatMap(a => {
     let href = a.getAttribute("href") ?? "";
     if (href.startsWith("#")) {
       try { href = decodeURIComponent(href); } catch { return []; }
@@ -310,5 +388,6 @@ export function pages(article: HTMLElement, layout: PDFLayout, headings: Heading
       href, x: r.left - box.left, y: r.top - box.top, width: r.width, height: r.height
     }));
   });
-  return {request: layout.request, width, slices, links, sections, tail: tail ?? null, issues: pdfChecks(article)};
+  return {request: layout.request, width, slices, links, sections, targets,
+    glyphs:document.documentElement.dataset.mode==="pdf" ? glyphSamples(article) : undefined, tail: tail ?? null, issues: pdfChecks(article,slices,height,destinations)};
 }

@@ -31,14 +31,23 @@ enum EditingMenu {
         add(menu, "行内代码", "code", "chevron.left.forwardslash.chevron.right")
         add(menu, "链接", "link", "link", key: "k")
         menu.addItem(.separator())
-        add(menu, "一级标题", "heading1", "1.circle")
-        add(menu, "二级标题", "heading2", "2.circle")
-        add(menu, "三级标题", "heading3", "3.circle")
+        for (index, title) in ["一级标题", "二级标题", "三级标题"].enumerated() {
+            let n = String(index + 1)
+            add(menu, title, "heading" + n, n + ".circle", key: n)
+                .keyEquivalentModifierMask = [.option, .command]
+        }
         menu.addItem(.separator())
-        add(menu, "引用", "quote", "text.quote")
-        add(menu, "无序列表", "bullet", "list.bullet")
-        add(menu, "有序列表", "number", "list.number")
-        add(menu, "任务列表", "task", "checklist")
+        for (title, action, icon, key) in [
+            ("引用", "quote", "text.quote", "q"), ("无序列表", "bullet", "list.bullet", "8"),
+            ("有序列表", "number", "list.number", "7"), ("任务列表", "task", "checklist", "9")
+        ] {
+            add(menu, title, action, icon, key: key).keyEquivalentModifierMask = [.option, .command]
+        }
+        menu.addItem(.separator())
+        add(menu, "折叠或展开当前标题", "fold", "chevron.up.chevron.down", key: "l")
+            .keyEquivalentModifierMask = [.option, .command]
+        add(menu, "显示补全", "complete", "text.append", key: ".")
+            .keyEquivalentModifierMask = [.option, .command]
     }
 
     private static let chartTypes = [
@@ -63,8 +72,15 @@ enum EditingMenu {
             .toolTip = "用当前已读取的行和列替换本地引用，嵌入上限 512 KiB，可撤销"
         charts.addItem(.separator())
         for (title, kind, icon) in chartTypes {
-            add(charts, title, "chart." + kind, icon).toolTip = "转换选中的数据或当前表格，也可以插入文件引用"
+            add(charts, title, "chart." + kind, icon).toolTip = "转换选中的数据或当前表格，在空白处插入可编辑的示例"
         }
+        menu.addItem(.separator())
+        add(menu, "文件链接…", "attachments", "paperclip")
+        add(menu, "脚注", "footnote", "text.badge.plus", key: "n")
+            .keyEquivalentModifierMask = [.option, .command]
+        add(menu, "围栏代码块", "fenced", "curlybraces", key: "c")
+            .keyEquivalentModifierMask = [.option, .command]
+        add(menu, "Mermaid 图解", "mermaid", "flowchart")
         menu.addItem(.separator())
         add(menu, "行内公式", "formula", "function")
         add(menu, "独立公式", "displayFormula", "sum")
@@ -113,6 +129,33 @@ enum EditingMenu {
 final class WritingWebView: WKWebView {
     weak var editor: EditorSession?
     var editorContext = false
+
+    // WebKit handles bitmap drops itself. Finder gives AppKit file URLs for
+    // ordinary attachments, so a relative link does not need any file bytes.
+    private func attachments(_ sender: NSDraggingInfo) -> [URL]? {
+        guard editor?.canEdit == true,
+              let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              files.contains(where: { !["png","jpg","jpeg","webp","heic","avif","gif","tif","tiff"]
+                    .contains($0.pathExtension.lowercased()) }) else { return nil }
+        return files
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        attachments(sender) != nil ? .copy : super.draggingEntered(sender)
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        attachments(sender) != nil ? .copy : super.draggingUpdated(sender)
+    }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        attachments(sender) != nil || super.prepareForDragOperation(sender)
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let files = attachments(sender), let editor else { return super.performDragOperation(sender) }
+        let point = convert(sender.draggingLocation, from: nil)
+        let origin = CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height-point.y)
+        Task { await editor.insertAttachments(files, point: origin) }
+        return true
+    }
 
     override func willOpenMenu(_ menu: NSMenu, with event: NSEvent) {
         super.willOpenMenu(menu, with: event)

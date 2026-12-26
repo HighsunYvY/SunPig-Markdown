@@ -6,6 +6,7 @@ import type { Sheet } from "./data";
 export class ChartSources {
   private controller = new AbortController();
   private files = new Map<string, Promise<string>>();
+  private bytes = 0;
   private sheets = new Map<string, Sheet>();
   get closed() { return this.controller.signal.aborted; }
   close() {
@@ -23,7 +24,15 @@ export class ChartSources {
     // Hold failures too. A broken reference cannot silently become a different
     // result on the way to print. Refresh retries every source.
     if (!request) {
-      request = load(file, signal);
+      // Never evict raw data mid-document. A re-read could silently change
+      // the results between two views of the same experiment.
+      if (this.files.size>=128) throw Error("单篇文档引用的数据文件超过 128 份，请精简后重新载入。");
+      request = load(file, signal).then(text => {
+        const size = new TextEncoder().encode(text).byteLength;
+        if (size + this.bytes > 64*1024*1024) throw Error("文档的图表数据合计超过 64 MiB，请选取需要的列或行。");
+        this.bytes += size;
+        return text;
+      });
       this.files.set(file, request);
     }
     const text = await request;
@@ -48,6 +57,7 @@ export function chartSources() { return sources; }
 // Ordinary Markdown does not import the chart engine.
 export async function showCharts(root: HTMLElement, pdf = false, changed?: () => void) {
   const slots = [...root.querySelectorAll<HTMLTemplateElement>("template.sp-chart-source")];
+  if(root instanceof HTMLTemplateElement && root.matches(".sp-chart-source")) slots.unshift(root);
   if (!slots.length) return;
   const current = sources;
   const {mount} = await import("./index");
@@ -55,13 +65,19 @@ export async function showCharts(root: HTMLElement, pdf = false, changed?: () =>
 }
 
 export function disposeCharts(root: HTMLElement) {
+  if(root.matches("figure.sp-chart")) root.dispatchEvent(new Event("dispose"));
   for (const figure of root.querySelectorAll("figure.sp-chart")) figure.dispatchEvent(new Event("dispose"));
 }
 
-export function checkCharts(article: HTMLElement) {
-  const error = article.querySelector(".sp-chart-error");
-  if (error) {
-    const line = error.closest<HTMLElement>("figure")?.dataset.line;
-    throw Error(`第 ${line} 行的图表未能生成。${error.textContent}`);
+export function checkCharts(article: HTMLElement, usePlaceholders = false) {
+  const pending = article.querySelector<HTMLElement>(".sp-chart-source");
+  if(pending) throw Error("第 " + pending.dataset.line + " 行的图表还没有完成，请重试。");
+  for (const error of article.querySelectorAll<HTMLElement>(".sp-chart-error")) {
+    const line = error.closest<HTMLElement>("figure")?.dataset.line ?? "1";
+    if (!usePlaceholders) throw Error(`第 ${line} 行的图表未能生成。${error.textContent}`);
+    // Only reached after an explicit choice on this single PDF preview.
+    // Avoid putting file names, parser errors or raw source in the output.
+    error.textContent = `图表未生成 · 原文第 ${line} 行`;
+    error.dataset.omitted = "true";
   }
 }

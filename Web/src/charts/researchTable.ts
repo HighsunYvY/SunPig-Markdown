@@ -127,7 +127,7 @@ export function researchTable(o: Options, sheet: Sheet, page?: {start: number; s
     if (o.caption) caption.append(html("span", "sp-data-caption", o.caption));
   }
 
-  // The shared A4 paginator repeats the complete table header above the
+  // The shared paginator repeats the complete table header above the
   // first body row. Keep both header levels in one native thead.
   const head = table.createTHead();
   const first = head.insertRow();

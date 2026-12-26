@@ -63,6 +63,7 @@ function splitDerivation(block: Element, room: number) {
   const fragment = (lines: string[]) => renderFormula(
     "\\begin{" + match[1] + "}" + lines.join("\\\\") + "\\end{" + match[1] + "}", true);
   const prefix = block.cloneNode(false) as HTMLElement;
+  prefix.removeAttribute("id");
   prefix.classList.add("pdf-continued");
   block.before(prefix);
   try {
@@ -78,6 +79,7 @@ function splitDerivation(block: Element, room: number) {
     if (count) {
       prefix.innerHTML = fragment(rows.slice(0, count));
       const tail = fragment(rows.slice(count));
+      if(block.id) {prefix.id=block.id;block.removeAttribute("id");}
       fitMath(prefix);
       block.querySelector(".katex-display")!.outerHTML = tail;
       fitMath(block);

@@ -2,12 +2,36 @@ import MarkdownIt, { type Token } from "markdown-it";
 import { isMap, isScalar, parseDocument } from "yaml";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import footnotes from "markdown-it-footnote";
+import definitions from "markdown-it-deflist";
 import { widthSuffix } from "./imageSize";
 
-export type Heading = { line: number; level: number; title: string; excerpt: string };
+export type Heading = { id?: string; line: number; level: number; title: string; excerpt: string };
 
 const md = new MarkdownIt({ html: false, linkify: true, typographer: false });
 const escapeHTML = md.utils.escapeHtml;
+md.use(footnotes).use(definitions);
+// Keep generated targets out of the namespace of heading slugs. A footnote
+// can have several backlinks but its visible number stays constant.
+md.renderer.rules.footnote_anchor_name = (tokens, i) => ":" + (Number(tokens[i].meta?.id) + 1);
+md.renderer.rules.footnote_caption = (tokens, i) => "[" + (Number(tokens[i].meta?.id) + 1) + "]";
+
+// References are tokens, not string substitutions on HTML. Literal code,
+// escaped brackets and ordinary Markdown links remain intact.
+md.inline.ruler.before("link", "report_reference", (state, silent) => {
+  if (state.linkLevel || !state.src.startsWith("[@", state.pos)) return false;
+  const match = /^\[@((?:fig|tbl|eq|sec|page):[\p{L}\p{N}_.:-]{1,120})\](?![\[(])/u.exec(
+    state.src.slice(state.pos, Math.min(state.posMax, state.pos + 132)));
+  if (!match) return false;
+  if (!silent) state.push("report_reference", "a", 0).content = match[1];
+  state.pos += match[0].length;
+  return true;
+});
+md.renderer.rules.report_reference = (tokens, i) => {
+  const id = escapeHTML(tokens[i].content);
+  const href = id.replace(/^page:/, "");
+  return '<a class="sp-reference-link" data-ref="' + id + '" href="#' + href + '">[@' + id + ']</a>';
+};
 
 // Keep image resolution behind the document-scoped native scheme handler. Only
 // the native side knows the file's parent directory and can resolve symlinks.
@@ -31,18 +55,25 @@ md.renderer.rules.image = (tokens, i) => {
   const image = tokens[i]!;
   const description = plainText(image);
   const size = widthSuffix.exec(description);
-  const alt = escapeHTML(size ? description.slice(0, size.index) : description);
+  const label = size ? description.slice(0, size.index) : description;
+  const align = /\|(left|center|right)$/.exec(label);
+  const alt = escapeHTML(align ? label.slice(0, align.index) : label);
   const src = imageURL(String(image.attrGet("src") ?? ""));
   if (!src) return '<span class="image-placeholder">[' + (alt || "图片不可用") + "]</span>";
   const width = size ? ' width="' + size[1] + '"' : "";
-  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '"' + width + '>';
+  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '"' + width + (align ? ' data-align="' + align[1] + '"' : "") + '>';
 };
 
 md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
-  const href = String(tokens[i]!.attrGet("href") ?? "");
+  const href = String(tokens[i]!.attrGet("data-local-link") ?? tokens[i]!.attrGet("href") ?? "");
   if (tokens[i]!.info === "auto") tokens[i]!.attrSet("data-autolink", "");
   // Links never navigate the document's own file origin. The native navigation
   // delegate handles explicit HTTP(S) and mail links opened by the reader.
+  if (href && !/^(?:#|[a-z][a-z0-9+.-]*:|[\\/])/i.test(href)) {
+    tokens[i].attrSet("data-local-link", href);
+    tokens[i].attrSet("href", "#");
+    return renderer.renderToken(tokens, i, options);
+  }
   return /^(?:#|https?:\/\/|mailto:)/i.test(href)
     ? renderer.renderToken(tokens, i, options) : "<a>";
 };
@@ -153,8 +184,12 @@ function formula(source: string, displayMode: boolean): string {
 }
 md.renderer.rules.math_inline = (tokens, i) =>
   '<span class="math-inline">' + formula(tokens[i]!.content, false) + "</span>";
-md.renderer.rules.math_block = (tokens, i) =>
-  '<div class="math-block"' + sourceLine(tokens[i]!) + ">" + formula(tokens[i]!.content, true) + "</div>\n";
+md.renderer.rules.math_block = (tokens, i) => {
+  const body = tokens[i].content;
+  const key = /\\label\{(eq:[\p{L}\p{N}_.-]{1,112})\}\s*$/u.exec(body);
+  return '<div class="math-block"' + sourceLine(tokens[i]) +
+    (key ? ' id="' + key[1] + '"' : "") + ">" + formula(key ? body.slice(0, key.index) : body, true) + "</div>\n";
+};
 
 const grammars = {
   python: () => import("@shikijs/langs/python"),
@@ -173,6 +208,7 @@ const grammars = {
   html: () => import("@shikijs/langs/html"),
   css: () => import("@shikijs/langs/css"),
 };
+export const languages = Object.keys(grammars);
 type Language = keyof typeof grammars;
 const aliases = new Map<string, Language>([
   ["js", "javascript"], ["ts", "typescript"], ["py", "python"], ["yml", "yaml"],
@@ -230,6 +266,10 @@ function sourceLine(token: Token): string {
 md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
   const token = tokens[i]!;
   const code = token.content.replace(/\n$/, "");
+  if (token.type === "fence" && /^mermaid$/i.test(token.info.trim()) && token.map &&
+      token.map[1] - token.map[0] === 2 + (token.content ? code.split("\n").length : 0)) {
+    return '<template class="sp-diagram-source"' + sourceLine(token) + '>' + escapeHTML(code) + '</template>\n';
+  }
   const chart = token.type === "fence" && /^chart(?:\s+([a-z]+))?$/.exec(token.info.trim());
   // markdown-it also accepts an unclosed fence at EOF. Keep the unfinished
   // block readable as code rather than consuming the rest of the report.
@@ -257,7 +297,9 @@ md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
     html = plain();
   }
   const fence = token.type === "fence" ? " data-fence" : "";
-  return html.replace(/^<pre\b/, "<pre" + fence + sourceLine(token)) + "\n";
+  const unsupported = token.type === "fence" && /^(?:chart|mermaid)\b/i.test(token.info.trim())
+    ? ' data-unsupported="图表围栏未闭合或类型写法有误，已保留源码"' : "";
+  return html.replace(/^<pre\b/, "<pre" + fence + unsupported + sourceLine(token)) + "\n";
 };
 
 md.renderer.rules.task_marker = (tokens, i) =>
@@ -309,21 +351,29 @@ function parse(text: string) {
       token.attrSet("data-line", String(token.map[0] + 1));
     }
     if (token.type === "heading_open" && token.map) {
-      const title = plainText(tokens[i + 1]!);
+      const inline = tokens[i + 1]!;
+      const last = inline.children?.at(-1);
+      const explicit = last?.type === "text" && /\s+\{#(sec:[\p{L}\p{N}_.-]{1,112})\}\s*$/u.exec(last.content);
+      if (explicit && last) last.content = last.content.slice(0, explicit.index);
+      const title = plainText(inline);
       const line = token.map[0] + 1;
-      const slug = title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s+/g, "-") || "section";
+      const slug = (explicit && explicit[1]) || title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s+/g, "-") || "section";
       let id = slug, suffix = anchors.get(slug) ?? 0;
       while (anchors.has(id)) id = slug + "-" + ++suffix;
       anchors.set(slug, suffix);
-      if (id !== slug) anchors.set(id, 0);
+      if (id !== slug) {
+        anchors.set(id, 0);
+        if (explicit) token.attrSet("data-duplicate-label", explicit[1]);
+      }
       token.attrSet("id", id);
-      current = { line, level: Number(token.tag.slice(1)), title, excerpt: "" };
+      current = { id, line, level: Number(token.tag.slice(1)), title, excerpt: "" };
       headings.push(current);
     }
     if (token.type !== "inline" || tokens[i - 1]?.type !== "paragraph_open") continue;
     const first = token.children?.[0];
     if (tokens[i - 2]?.type === "list_item_open" && first?.type === "text") {
-      const match = /^\[([ xX])\](?:\s+|$)/.exec(first.content);
+      const match = /^\[([ xX])\](?:[ \t\n]+|$)/.exec(token.content) &&
+        /^\[([ xX])\](?:\s+|$)/.exec(first.content);
       if (match) {
         tokens[i - 2]!.attrJoin("class", "task-list-item");
         first.content = first.content.slice(match[0].length);

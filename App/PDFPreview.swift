@@ -7,6 +7,15 @@ import PDFKit
 final class PDFNavigation: NSObject, ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var line = 1
+    @Published private(set) var singlePage = UserDefaults.standard.bool(forKey: "singlePage")
+    func toggleDisplay() {
+        singlePage.toggle()
+        UserDefaults.standard.set(singlePage, forKey: "singlePage")
+        guard let view, let current = view.currentPage else { return }
+        view.displayMode = singlePage ? .singlePage : .singlePageContinuous
+        view.autoScales = true
+        view.go(to: current)
+    }
     private var starts: [Int] = []
     private var sections: [Int: [PagePlan.Bookmark]] = [:]
     private var restoreLine = 1
@@ -98,7 +107,7 @@ struct PDFSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> NavigablePDFView {
         let surface = NavigablePDFView()
         surface.navigation = navigation
-        surface.displayMode = .singlePageContinuous
+        surface.displayMode = navigation.singlePage ? .singlePage : .singlePageContinuous
         surface.displayDirection = .vertical
         surface.displaysPageBreaks = true
         surface.autoScales = true
@@ -128,6 +137,10 @@ struct PDFControls: View {
                 Divider().frame(height: 13)
             }
             if count > 1 {
+                Button { navigation.toggleDisplay() } label: {
+                    Image(systemName: navigation.singlePage ? "rectangle.stack" : "doc")
+                }.help(navigation.singlePage ? "连续滚动" : "单页查看")
+                    .accessibilityLabel(navigation.singlePage ? "连续滚动" : "单页查看")
                 Button { navigation.move(-1) } label: { Image(systemName: "chevron.up") }
                     .disabled(navigation.page == 0).help("上一页").accessibilityLabel("上一页")
                 Text("\(navigation.page + 1) / \(count)").monospacedDigit()

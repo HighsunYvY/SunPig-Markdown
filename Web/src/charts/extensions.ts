@@ -65,7 +65,7 @@ function fit(c: Chart, required: number) {
 }
 
 function frame(c: Chart, height: number) {
-  if (height > (c.pdf ? 860 : 2200)) throw Error("图表过高，请用 where 减少行数或缩短标签。");
+  if (height > (c.pdf ? Math.max(300, Number(c.host.closest<HTMLElement>("article")?.dataset.graphHeight) || 2200) * 1.4 : 2200)) throw Error("图表过高，请用 where 减少行数或缩短标签。");
   c.canvas.setAttribute("viewBox", `0 0 ${c.width} ${height}`);
 }
 

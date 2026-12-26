@@ -15,14 +15,32 @@ private struct Workspace: View {
     @State private var showImportProgress = false
 
     var body: some View {
+        if editor.showFolder, let root = editor.projectRoot {
+            HSplitView {
+                ManuscriptFolder(root: root, current: editor.document?.fileURL,
+                    close: { editor.showFolder = false }, choose: editor.chooseProject)
+                    .id(root)
+                writingSurface
+            }
+        } else { writingSurface }
+    }
+
+    private var writingSurface: some View {
         ZStack {
             WebSurface(web: editor.webView)
                 .allowsHitTesting(editor.mode != .pdf)
             if editor.mode == .pdf {
-                if let pdf = editor.preview { PDFSurface(pdf: pdf, navigation: navigation) }
-                else {
-                    Color(nsColor: .windowBackgroundColor)
-                    ProgressView("正在排版 · \(editor.pdfStyle.title)").controlSize(.small)
+                if let pdf = editor.preview {
+                    PDFSurface(pdf: pdf, navigation: navigation)
+                } else { Color(nsColor: .textBackgroundColor) }
+                if let status = editor.progress {
+                    HStack(spacing: 12) {
+                        ProgressView().controlSize(.small)
+                        Text(status).monospacedDigit()
+                        Button("取消", action: editor.cancelPrint)
+                    }
+                    .padding(12)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
             WaveOutline(entries: editor.headings, currentLine: editor.mode == .pdf ? navigation.line : editor.currentLine,
@@ -32,9 +50,27 @@ private struct Workspace: View {
             if let error = editor.errorText {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(error).lineLimit(6).textSelection(.enabled)
-                    Button("关闭") {
-                        editor.errorText = nil
-                        if editor.mode == .pdf { editor.switchTo(.live) }
+                    if editor.chartFailure {
+                        Text("可返回源码修正，或在本次预览中用提示代替出错的图表。原文和数据保持不变。")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                    HStack {
+                        Button("关闭") {
+                            editor.errorText = nil
+                            if editor.mode == .pdf && editor.preview == nil { editor.cancelPrint() }
+                        }
+                        if !editor.ready || (editor.mode == .pdf && editor.preview == nil) {
+                            Button("重试", action: editor.retryRendering)
+                        }
+                        if let line = editor.errorLine, editor.ready {
+                            Button("查看第 \(line) 行") { editor.inspectError(line) }
+                        }
+                    }
+                    if editor.chartFailure {
+                        HStack {
+                            Button("重新读取图表数据") { editor.refreshResources() }
+                            Button("保留占位并预览") { editor.switchTo(.pdf, chartPlaceholders: true) }
+                        }
                     }
                 }
                 .frame(maxWidth: 350, alignment: .leading)
@@ -82,12 +118,14 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     private let paperItem = NSToolbarItem(itemIdentifier: .init("paper"))
     private let appearanceItem = NSMenuToolbarItem(itemIdentifier: .init("appearance"))
     private let indexItem = NSToolbarItem(itemIdentifier: .init("outline"))
+    private var inspector: LayoutPanel?
+    private let settingsItem = NSToolbarItem(itemIdentifier: .init("settings"))
     private let pdfItem = NSToolbarItem(itemIdentifier: .init("export"))
     private let styleItem = NSToolbarItem(itemIdentifier: .init("pdfStyle"))
     private lazy var styleControl = NSSegmentedControl(labels: PDFStyle.allCases.map(\.title),
         trackingMode: .selectOne, target: self, action: #selector(changeStyle(_:)))
     private var items: [NSToolbarItem] {
-        [indexItem, backItem, insertItem, modeItem, paperItem, appearanceItem, pdfItem, styleItem]
+        [indexItem, backItem, insertItem, modeItem, paperItem, appearanceItem, settingsItem, pdfItem, styleItem]
     }
 
     init(_ editor: EditorSession) {
@@ -107,6 +145,8 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         configure(backItem, "返回上一处", "chevron.left", #selector(goBack(_:)))
         configure(paperItem, "切换纸张宽度", "doc", #selector(togglePaper(_:)))
         configure(pdfItem, "导出 PDF", "square.and.arrow.up", #selector(exportPDF(_:)))
+        configure(settingsItem, "排版与导出", "slider.horizontal.3", #selector(layoutOptions(_:)))
+        settingsItem.visibilityPriority = .high
         pdfItem.visibilityPriority = .high
         modeItem.visibilityPriority = .high
         appearanceItem.visibilityPriority = .low
@@ -142,6 +182,9 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
             item.tag = i
             modes.addItem(item)
         }
+        modes.addItem(.separator())
+        modes.addItem(withTitle: "写作页界", action: #selector(toggleHints(_:)), keyEquivalent: "")
+        modes.addItem(withTitle: "并排分页预览", action: #selector(toggleProof(_:)), keyEquivalent: "")
         modeItem.menu = toolbarMenu(modes)
         editor.toolbarChanged = { [weak self] in self?.sync() }
         sync()
@@ -214,19 +257,20 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         }
         insertItem.isEnabled = editor.canEdit
         modeItem.isEnabled = available
-        pdfItem.isEnabled = available
+        pdfItem.isEnabled = available && !editor.writingRange
+        settingsItem.isEnabled = available && !editor.writingRange
         indexItem.isEnabled = available && (!previewing || editor.preview != nil)
         backItem.isEnabled = available && !previewing && editor.canGoBack
         paperItem.isEnabled = available && !previewing && editor.mode != .split
         paperItem.image = NSImage(systemSymbolName: editor.paper ? "doc.text" : "arrow.left.and.right",
                                   accessibilityDescription: "切换纸张宽度")
-        let paper = "\(editor.pdfStyle.title) 正文宽度 \(editor.pdfStyle.widthMM) mm"
+        let paper = "\(editor.pdfStyle.title) 正文宽度 \(editor.report.format.widthMM.formatted()) mm"
         paperItem.toolTip = editor.paper ? paper + " · 切换至自适应" : "切换至 " + paper
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [indexItem.itemIdentifier,backItem.itemIdentifier,.flexibleSpace,
-         insertItem.itemIdentifier,modeItem.itemIdentifier,paperItem.itemIdentifier,appearanceItem.itemIdentifier,pdfItem.itemIdentifier]
+         insertItem.itemIdentifier,modeItem.itemIdentifier,paperItem.itemIdentifier,appearanceItem.itemIdentifier,settingsItem.itemIdentifier,pdfItem.itemIdentifier]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         toolbarDefaultItemIdentifiers(toolbar) + [styleItem.itemIdentifier]
@@ -249,6 +293,11 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         let i = sender.selectedSegment
         if PDFStyle.allCases.indices.contains(i) { editor.setPDFStyle(PDFStyle.allCases[i]) }
     }
+    @objc func chooseFolder(_ sender: Any?) { editor.chooseProject() }
+    @objc func toggleFolder(_ sender: Any?) {
+        if editor.projectRoot == nil { editor.chooseProject() }
+        else { editor.showFolder.toggle() }
+    }
     @objc func showOutline(_ sender: Any?) {
         if indexItem.isEnabled { editor.showIndex.toggle() }
     }
@@ -257,7 +306,32 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         editor.paper.toggle()
         editor.switchTo(editor.mode)
     }
+    @objc func layoutOptions(_ sender: Any?) {
+        guard let window, editor.ready, !editor.tableEditing else { return }
+        if inspector?.isVisible != true {
+            if let inspector { window.removeChildWindow(inspector) }
+            inspector = LayoutPanel(editor: editor, owner: window)
+        }
+        inspector?.makeKeyAndOrderFront(self)
+    }
+    @objc func toggleHints(_ sender: Any?) {
+        var report = editor.report
+        report.hints.toggle()
+        if report.hints {
+            editor.paper = true
+            if editor.mode == .read || editor.mode == .pdf { editor.switchTo(.live) }
+        }
+        editor.apply(report)
+    }
+    @objc func toggleProof(_ sender: Any?) {
+        var report = editor.report
+        report.facing = editor.mode != .split || !report.facing
+        editor.apply(report)
+        if editor.mode != .split { editor.switchTo(.split) }
+    }
     @objc func goBack(_ sender: Any?) { if editor.mode != .pdf { editor.back() } }
+    @objc func exportHTML(_ sender: Any?) { editor.exportHTML() }
+    @objc func exportProject(_ sender: Any?) { editor.exportProject() }
     @objc func exportPDF(_ sender: Any?) { editor.exportPDF() }
     @objc func refreshCharts(_ sender: Any?) { editor.refreshResources() }
     @objc func showStatistics(_ sender: Any?) { editor.showStats.toggle() }
@@ -279,6 +353,15 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         }
         guard editor.ready, !editor.tableEditing else { return false }
         switch item.action {
+        case #selector(toggleFolder(_:)):
+            item.state = editor.showFolder ? .on : .off
+            return true
+        case #selector(toggleHints(_:)):
+            item.state = editor.report.hints && editor.paper ? .on : .off
+            return true
+        case #selector(toggleProof(_:)):
+            item.state = editor.mode == .split && editor.report.facing ? .on : .off
+            return true
         case #selector(choosePDFStyle(_:)):
             item.state = (item.representedObject as? String) == editor.pdfStyle.rawValue ? .on : .off
             return true
