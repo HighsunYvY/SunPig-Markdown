@@ -1,0 +1,158 @@
+import SwiftUI
+import PDFKit
+
+/// A preview owns only the anchors for this render. Switching styles, using
+/// the wave outline and returning to the editor all use Markdown line numbers.
+@MainActor
+final class PDFNavigation: NSObject, ObservableObject {
+    @Published private(set) var page = 0
+    @Published private(set) var line = 1
+    @Published private(set) var singlePage = UserDefaults.standard.bool(forKey: "singlePage")
+    func toggleDisplay() {
+        singlePage.toggle()
+        UserDefaults.standard.set(singlePage, forKey: "singlePage")
+        guard let view, let current = view.currentPage else { return }
+        view.displayMode = singlePage ? .singlePage : .singlePageContinuous
+        view.autoScales = true
+        view.go(to: current)
+    }
+    private var starts: [Int] = []
+    private var sections: [Int: [PagePlan.Bookmark]] = [:]
+    private var restoreLine = 1
+    private weak var document: PDFDocument?
+    private weak var view: PDFView?
+
+    func reset(to line: Int) {
+        NotificationCenter.default.removeObserver(self)
+        view = nil
+        document = nil
+        starts = []
+        sections = [:]
+        restoreLine = line
+        self.line = line
+        page = 0
+    }
+
+    func prepare(_ plan: PagePlan, bookmarks: [PagePlan.Bookmark], document: PDFDocument) {
+        self.document = document
+        starts = plan.slices.map(\.line)
+        sections = Dictionary(grouping: bookmarks, by: \.page)
+    }
+
+    func attach(to view: PDFView) {
+        guard let pdf = view.document, pdf === document, view.window != nil, self.view !== view else { return }
+        NotificationCenter.default.removeObserver(self)
+        self.view = view
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(update), name: .PDFViewPageChanged, object: view)
+        if let clip = view.documentView?.enclosingScrollView?.contentView {
+            clip.postsBoundsChangedNotifications = true
+            center.addObserver(self, selector: #selector(update), name: NSView.boundsDidChangeNotification,
+                               object: clip)
+        }
+        DispatchQueue.main.async { [weak self, weak view] in
+            guard let self, let view, self.view === view, self.document === pdf else { return }
+            if self.restoreLine > 1 { self.jump(self.restoreLine) }
+            self.update()
+        }
+    }
+
+    @objc private func update() {
+        guard let view, let pdf = view.document, !view.visibleRect.isEmpty else { return }
+        let rect = view.visibleRect
+        let point = NSPoint(x: rect.midX, y: view.isFlipped ? rect.minY + 72 : rect.maxY - 72)
+        guard let current = view.page(for: point, nearest: true) else { return }
+        let index = pdf.index(for: current)
+        guard starts.indices.contains(index) else { return }
+        let y = view.convert(point, to: current).y
+        let active = sections[index]?.last(where: { $0.point.y >= y })?.section.line ?? starts[index]
+        if page != index { page = index }
+        if line != active { line = active }
+    }
+
+    func jump(_ line: Int) {
+        restoreLine = line
+        guard let view, let pdf = view.document else { return }
+        let index = starts.lastIndex(where: { $0 <= line }) ?? 0
+        guard let target = pdf.page(at: index) else { return }
+        if let item = sections[index]?.last(where: { $0.section.line <= line }) {
+            view.go(to: PDFDestination(page: target, at: item.point))
+        } else {
+            view.go(to: target)
+        }
+    }
+
+    func move(_ offset: Int) {
+        guard starts.indices.contains(page + offset),
+              let view, let target = view.document?.page(at: page + offset) else { return }
+        view.go(to: target)
+    }
+}
+
+// SwiftUI can create the representable several run-loop turns before its
+// window is attached. Bind on either event rather than guessing a delay.
+final class NavigablePDFView: PDFView {
+    weak var navigation: PDFNavigation?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { navigation?.attach(to: self) }
+    }
+}
+
+struct PDFSurface: NSViewRepresentable {
+    let pdf: PDFDocument
+    let navigation: PDFNavigation
+
+    func makeNSView(context: Context) -> NavigablePDFView {
+        let surface = NavigablePDFView()
+        surface.navigation = navigation
+        surface.displayMode = navigation.singlePage ? .singlePage : .singlePageContinuous
+        surface.displayDirection = .vertical
+        surface.displaysPageBreaks = true
+        surface.autoScales = true
+        return surface
+    }
+
+    func updateNSView(_ view: NavigablePDFView, context: Context) {
+        if view.document !== pdf { view.document = pdf }
+        navigation.attach(to: view)
+    }
+}
+
+struct PDFControls: View {
+    @ObservedObject var navigation: PDFNavigation
+    let count: Int
+    let issues: [PDFIssue]
+    let tail: PagePlan.Tail?
+    let compact: () -> Void
+    let edit: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 9) {
+            PDFIssues(issues: issues, edit: edit)
+            if let tail {
+                Button(tail == .applied ? "还原段距" : "少一页", action: compact)
+                    .help(tail == .applied ? "恢复标准段距" : "仅收紧末两页的段距，每处最多 1 px，保持字号和行高")
+                Divider().frame(height: 13)
+            }
+            if count > 1 {
+                Button { navigation.toggleDisplay() } label: {
+                    Image(systemName: navigation.singlePage ? "rectangle.stack" : "doc")
+                }.help(navigation.singlePage ? "连续滚动" : "单页查看")
+                    .accessibilityLabel(navigation.singlePage ? "连续滚动" : "单页查看")
+                Button { navigation.move(-1) } label: { Image(systemName: "chevron.up") }
+                    .disabled(navigation.page == 0).help("上一页").accessibilityLabel("上一页")
+                Text("\(navigation.page + 1) / \(count)").monospacedDigit()
+                Button { navigation.move(1) } label: { Image(systemName: "chevron.down") }
+                    .disabled(navigation.page + 1 == count).help("下一页").accessibilityLabel("下一页")
+                Divider().frame(height: 13)
+            }
+            Button { edit(navigation.line) } label: { Image(systemName: "pencil.line") }
+                .help("回到这一节的原文").accessibilityLabel("回到这一节的原文")
+        }
+        .font(.system(size: 12, weight: .medium))
+        .buttonStyle(.plain).padding(.horizontal, 13).frame(height: 30)
+        .glassEffect(.regular, in: Capsule())
+    }
+}

@@ -7,12 +7,15 @@ import {
   type DecorationSet, type LayerMarker, type ViewUpdate
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { prepareTable } from "./prose";
 import { attachTableEditor } from "./table";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
 import { addImageHandle } from "./imageSize";
+import { folding } from "./writingTools";
+import { disposeCharts, showCharts } from "./charts/bridge";
 
 type Render = (fragment: string) => string;
 type Span = { from: number; to: number };
@@ -61,6 +64,10 @@ class FragmentWidget extends WidgetType {
       other.revision === this.revision && other.altEnd === this.altEnd && other.table === this.table;
   }
 
+  destroy(el: HTMLElement) {
+    if (this.block) disposeCharts(el);
+  }
+
   toDOM(view: EditorView) {
     const el: HTMLElement = document.createElement(this.block ? "div" : "span");
     el.className = this.block ? "sp-block prose" : "sp-inline-widget";
@@ -71,7 +78,21 @@ class FragmentWidget extends WidgetType {
     if (!this.block && first?.tagName === "P") el.append(...Array.from(first.childNodes));
     else el.append(template.content);
     if (!el.hasChildNodes()) el.textContent = this.source;
-    if (this.table) attachTableEditor(view, el, this.source);
+    if (this.block && el.querySelector(".sp-diagram-source")) {
+      void import("./diagrams").then(m => m.showDiagrams(el)).then(() => view.requestMeasure())
+        .catch(() => { el.textContent = this.source; view.requestMeasure(); });
+    }
+    if (this.block && el.querySelector(".sp-chart-source")) {
+      void showCharts(el, false, () => view.requestMeasure()).catch(() => {
+        el.textContent = this.source;
+        view.requestMeasure();
+      });
+    }
+    if (this.table) {
+      const table = el.querySelector("table");
+      if (table) prepareTable(table);
+      attachTableEditor(view, el, this.source);
+    }
     if (this.altEnd !== undefined) addImageHandle(view, el, this.source, this.altEnd);
     el.addEventListener("load", () => view.requestMeasure(), true);
     el.addEventListener("click", event => {
@@ -157,6 +178,11 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
     enter(ref): false | void {
       const {from, to, name} = ref;
       if (from === to) return false;
+      if (name === "CommentBlock" && ref.node.parent?.name === "Document" &&
+          state.sliceDoc(from, to).trim() === "<!-- pagebreak -->") {
+        lineStyle(doc.lineAt(from).from, "sp-page-break");
+        return false;
+      }
       const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name);
       if (heading) {
         lineStyle(doc.lineAt(from).from, "sp-h" + heading[2]);
@@ -417,7 +443,7 @@ const insertionCaret = layer({
 
 // Keep Markdown's emphasis, heading and link styles identical across appearances.
 const source = [
-  EditorView.editorAttributes.of({class: "sp-source"}),
+  folding, EditorView.editorAttributes.of({class: "sp-source"}),
   syntaxHighlighting(HighlightStyle.define(defaultHighlightStyle.specs, {themeType: "light"})),
   syntaxHighlighting(HighlightStyle.define([
     ...defaultHighlightStyle.specs.filter(rule => !rule.color),

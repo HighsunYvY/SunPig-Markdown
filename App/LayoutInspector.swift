@@ -1,0 +1,392 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// One inspector per document. Draft changes update that window after a short
+/// pause. Saving a preset copies the style only, never the author's details.
+@MainActor
+final class LayoutPanel: NSPanel {
+    init(editor: EditorSession, owner: NSWindow) {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: 410, height: 600),
+            styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        title = "排版与导出"
+        isFloatingPanel = true
+        hidesOnDeactivate = true
+        let hosting = NSHostingController(
+            rootView: LayoutInspector(editor: editor) { [weak self] in self?.close() })
+        hosting.sizingOptions = [.minSize]
+        contentViewController = hosting
+        setContentSize(NSSize(width: 402, height: min(635, (owner.screen?.visibleFrame.height ?? 760) - 54)))
+        let screen = owner.screen?.visibleFrame ?? owner.frame
+        let left = max(screen.minX, min(owner.frame.maxX + 12, screen.maxX - frame.width - 12))
+        setFrameTopLeftPoint(
+            NSPoint(
+                x: left,
+                y: max(
+                    screen.minY + frame.height,
+                    min(screen.maxY, owner.frame.maxY - 8))))
+        owner.addChildWindow(self, ordered: .above)
+    }
+}
+
+private struct LayoutInspector: View {
+    @ObservedObject var editor: EditorSession
+    let close: () -> Void
+    @State private var settings: ReportSettings
+    @State private var page = 0
+    @State private var linked = false
+    @State private var presets: [LayoutPreset] = []
+    @State private var name = ""
+    @State private var selected: UUID?
+    @State private var deleting = false
+    @State private var message = ""
+    @State private var families: [String] = []
+    @AppStorage("rememberExportFolder") private var rememberDirectory = false
+    @AppStorage("autosaveNamed") private var autosaveNamed = false
+
+    init(editor: EditorSession, close: @escaping () -> Void) {
+        self.editor = editor
+        self.close = close
+        _settings = State(initialValue: editor.report)
+    }
+    private var f: ReportFormat { settings.format }
+    private var selection: Int? { presets.firstIndex { $0.id == selected } }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Picker("样式", selection: $settings.style) {
+                    ForEach(PDFStyle.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.labelsHidden().frame(width: 132).accessibilityLabel("PDF 样式")
+                Spacer()
+                Text("\(f.widthMM.formatted()) × \(f.heightMM.formatted()) mm")
+                    .monospacedDigit().foregroundStyle(.secondary).help("正文可用宽度与高度")
+            }.padding(.horizontal, 16).padding(.vertical, 10)
+            Picker("设置", selection: $page) {
+                Text("页面").tag(0)
+                Text("文字").tag(1)
+                Text("文档").tag(2)
+                Text("预设").tag(3)
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 10)
+            Divider()
+            Form {
+                switch page {
+                case 0: pageOptions
+                case 1: textOptions
+                case 2: metadata
+                default: presetOptions
+                }
+            }.formStyle(.grouped)
+            Divider()
+            HStack {
+                Button("还原此样式") {
+                    settings.format = ReportFormat(settings.style)
+                    settings.zoom = 1
+                    settings.sourceFont = ""
+                    linked = false
+                    selected = nil
+                }.help("保留题名与作者，恢复纸张、字体及排版参数")
+                Spacer()
+                if editor.mode != .pdf {
+                    Button("预览 PDF") {
+                        commit()
+                        editor.switchTo(.pdf)
+                    }
+                    .disabled(!settings.valid)
+                }
+                Button("完成") {
+                    commit()
+                    close()
+                }
+                .disabled(!settings.valid).buttonStyle(.borderedProminent)
+            }.padding(14)
+        }
+        .frame(minWidth: 366, minHeight: 386)
+        .disabled(editor.writingRange || editor.tableEditing)
+        .onAppear { presets = LayoutPreset.list() }
+        .onChange(of: settings) { old, new in
+            if old.style != new.style { linked = false }
+            if new.valid && new != editor.report { editor.apply(new, debounce: true) }
+        }
+        .onChange(of: editor.report) { _, new in
+            if settings != new { settings = new }
+        }
+        .onChange(of: page) { _, new in
+            if new == 1 && families.isEmpty { families = NSFontManager.shared.availableFontFamilies.sorted() }
+        }
+        .alert("排版预设", isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text(message)
+        }
+        .alert("删除此个人预设？", isPresented: $deleting) {
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                if let i = selection {
+                    presets.remove(at: i)
+                    selected = nil
+                    name = ""
+                    saveList()
+                }
+            }
+        } message: {
+            Text("当前文稿会保留已经应用的排版。")
+        }
+    }
+
+    private func commit() {
+        if settings.valid && settings != editor.report { editor.apply(settings) }
+    }
+    private func margin(_ label: String, _ key: WritableKeyPath<Margins, Double>) -> some View {
+        let value = Binding<Double>(
+            get: { f.margins[keyPath: key] },
+            set: { new in
+                var margins = f.margins
+                let v = max(6, min(60, new))
+                if linked {
+                    margins.left = v
+                    margins.right = v
+                    margins.top = v
+                    margins.bottom = v
+                } else {
+                    margins[keyPath: key] = v
+                }
+                settings.format.margins = margins
+            })
+        return HStack {
+            Text(label)
+            TextField(label, value: value, format: .number.precision(.fractionLength(0...1)))
+                .labelsHidden().multilineTextAlignment(.trailing).frame(minWidth: 38)
+            Stepper(label, value: value, in: 6...60, step: 1).labelsHidden()
+        }
+    }
+
+    @ViewBuilder private var pageOptions: some View {
+        Section("纸张") {
+            Picker("尺寸", selection: $settings.format.paper) {
+                ForEach(PaperSize.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Picker("方向", selection: $settings.format.landscape) {
+                Text("纵向").tag(false)
+                Text("横向").tag(true)
+            }.pickerStyle(.segmented)
+        }
+        Section {
+            HStack(spacing: 18) {
+                margin("上", \.top)
+                margin("下", \.bottom)
+            }
+            HStack(spacing: 18) {
+                margin("左", \.left)
+                margin("右", \.right)
+            }
+            HStack {
+                Toggle("四边联动", isOn: $linked)
+                Spacer()
+                Button("恢复默认") {
+                    settings.format.margins = Margins(settings.style)
+                    linked = false
+                }
+            }
+        } header: {
+            Text("页边距（毫米）")
+        }
+        Section("分页") {
+            Picker("另起一页", selection: $settings.format.chapterLevel) {
+                Text("仅手动分页").tag(0)
+                Text("一级标题").tag(1)
+                Text("一、二级标题").tag(2)
+            }
+            Picker("正文目录", selection: $settings.format.contentsLevel) {
+                Text("不生成").tag(0)
+                ForEach(1...4, id: \.self) { Text("显示至 \($0) 级标题").tag($0) }
+            }
+            Toggle("独立封面", isOn: $settings.format.cover)
+        }
+        Section("写作辅助") {
+            Toggle("在纸张宽度下显示页界", isOn: $settings.hints)
+            Toggle("双栏右侧显示分页预览", isOn: $settings.facing)
+        }
+    }
+
+    private func fontPicker(_ title: String, _ binding: Binding<String>) -> some View {
+        let missing =
+            !binding.wrappedValue.isEmpty && !families.isEmpty && !families.contains(binding.wrappedValue)
+        return Picker(title, selection: binding) {
+            Text("跟随样式").tag("")
+            if missing { Text(binding.wrappedValue + "（未安装）").tag(binding.wrappedValue) }
+            ForEach(families, id: \.self) { Text($0).tag($0) }
+        }.foregroundStyle(missing ? Color.orange : Color.primary)
+    }
+    private func scale(
+        _ name: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,
+        step: Double = 0.05
+    ) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0)))).monospacedDigit()
+            Stepper(name, value: value, in: range, step: step).labelsHidden()
+        }
+    }
+    private func points(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            Text("\(value.wrappedValue.formatted()) pt").monospacedDigit()
+            Stepper(title, value: value, in: range, step: 0.5).labelsHidden()
+        }
+    }
+    @ViewBuilder private var textOptions: some View {
+        Section {
+            let size = CGFloat(f.points * 96 / 72)
+            let chinese = f.chinese.isEmpty ? (f.style == .original ? "PingFang SC" : "Songti SC") : f.chinese
+            let latin =
+                f.english.isEmpty
+                ? (f.style == .original ? Font.system(size: size) : Font.custom("Times New Roman", size: size))
+                : Font.custom(f.english, size: size)
+            Text(
+                "\(Text("观测记录，").font(.custom(chinese, size: size)))\(Text("SunPig 3.14 ± 0.02").font(latin))\(Text("。").font(.custom(chinese, size: size)))"
+            )
+            .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 5)
+            fontPicker("中文", $settings.format.chinese)
+            fontPicker("英文与数字", $settings.format.english)
+            points("正文字号", $settings.format.points, 8...18)
+            scale("标题比例", $settings.format.headingScale, 0.8...1.5)
+        } header: {
+            Text("正文与预览")
+        }
+        Section("段落") {
+            Picker("行距", selection: $settings.format.leading) {
+                Text("跟随样式").tag(0.0)
+                ForEach([1.3, 1.5, 1.6, 1.75, 2.0], id: \.self) { Text("\($0.formatted()) 倍").tag($0) }
+            }
+            points("段前", $settings.format.paragraphBefore, 0...32)
+            points("段后", $settings.format.paragraphAfter, 0...32)
+            Toggle("首行缩进两字符", isOn: $settings.format.indent)
+            Toggle("两端对齐", isOn: $settings.format.justify)
+            Toggle("紧凑表格", isOn: $settings.format.compactTable)
+        }
+        Section("仅影响屏幕") {
+            fontPicker("源码字体", $settings.sourceFont)
+            scale("阅读与源码缩放", $settings.zoom, 0.75...1.8)
+        }
+    }
+
+    @ViewBuilder private var metadata: some View {
+        Section("文档信息") {
+            TextField("题名", text: $settings.info.title, prompt: Text("默认取首个一级标题"))
+            TextField("作者", text: $settings.info.author, prompt: Text("选填"))
+            TextField("封面日期", text: $settings.info.date, prompt: Text("选填"))
+        }
+        Section("页眉与页脚") {
+            TextField("页眉", text: $settings.info.header)
+            TextField("页脚", text: $settings.info.footer)
+            Picker("页码", selection: $settings.format.pageNumber) {
+                ForEach(PageNumber.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            Toggle("首页隐藏页码", isOn: $settings.format.hideFirst)
+        }
+        Section {
+            Toggle("压缩大图", isOn: $settings.format.compress)
+        } footer: {
+            Text("默认保留原图。开启后，大幅位图按约 192 dpi 输出，PDF 预览同步更新。矢量图表保持清晰。")
+        }
+        Section("本机通用选项") {
+            Toggle("停笔后自动保存已命名文稿", isOn: $autosaveNamed)
+            Toggle("导出时记住上次使用的文件夹", isOn: $rememberDirectory)
+        }
+    }
+
+    private func saveList() { LayoutPreset.store(presets) }
+    private func insert(_ item: LayoutPreset) {
+        var next = item
+        let base = item.name
+        var n = 2
+        while presets.contains(where: { $0.name == next.name }) {
+            next.name = "\(base) \(n)"
+            n += 1
+        }
+        next.id = UUID()
+        presets.append(next)
+        selected = next.id
+        name = next.name
+        settings.format = next.format
+        saveList()
+    }
+    @ViewBuilder private var presetOptions: some View {
+        Section {
+            if presets.isEmpty { Text("还没有个人预设。调整页面与文字后，为它起个名字。").foregroundStyle(.secondary) }
+            ForEach(presets) { preset in
+                Button {
+                    selected = preset.id
+                    name = preset.name
+                    settings.format = preset.format
+                } label: {
+                    HStack {
+                        Image(systemName: preset.id == selected ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(preset.id == selected ? Color.accentColor : .secondary)
+                        Text(preset.name)
+                        Spacer()
+                        Text(preset.format.style.title).foregroundStyle(.secondary).font(.caption)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        } header: {
+            Text("个人预设")
+        } footer: {
+            Text("选择后在本文档中应用。预设只包含版面与字体，文稿信息和存储路径保留在本机。")
+        }
+        Section {
+            TextField("名称", text: $name)
+            HStack {
+                let trimmed = ReportInfo.clean(name, max: 48).trimmingCharacters(in: .whitespaces)
+                Button("新建") { insert(.init(name: trimmed, format: f)) }.disabled(trimmed.isEmpty)
+                Button("更新") {
+                    guard let i = selection else { return }
+                    presets[i].format = f
+                    saveList()
+                }.disabled(selection == nil)
+                Button("重命名") {
+                    guard let i = selection else { return }
+                    if presets.contains(where: { $0.name == trimmed && $0.id != selected }) {
+                        message = "已有同名预设，请换一个名称。"
+                        return
+                    }
+                    presets[i].name = trimmed
+                    saveList()
+                }.disabled(selection == nil || trimmed.isEmpty)
+            }
+            HStack {
+                Button("复制") { if let i = selection { insert(presets[i]) } }.disabled(selection == nil)
+                Spacer()
+                Button("删除…", role: .destructive) { deleting = true }.disabled(selection == nil)
+            }
+        }
+        Section {
+            HStack {
+                Button("导入 JSON…") {
+                    let panel = NSOpenPanel()
+                    panel.allowedContentTypes = [.json]
+                    if panel.runModal() == .OK, let url = panel.url {
+                        do { insert(try LayoutPreset.load(url)) } catch { message = "无法读取预设，请检查文件版本、页面参数和字体名称。" }
+                    }
+                }
+                Spacer()
+                Button("导出 JSON…") {
+                    guard let i = selection else { return }
+                    let preset = presets[i]
+                    let panel = NSSavePanel()
+                    panel.allowedContentTypes = [.json]
+                    panel.nameFieldStringValue = preset.name.replacingOccurrences(of: "/", with: "-") + ".json"
+                    if panel.runModal() == .OK, let url = panel.url {
+                        do { try preset.export(to: url) } catch { message = error.localizedDescription }
+                    }
+                }.disabled(selection == nil)
+            }
+        }
+    }
+}

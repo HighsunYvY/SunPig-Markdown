@@ -1,0 +1,39 @@
+.prose table.sp-data-table th.sp-col-group {text-align:center}
+.prose table.sp-data-table .sp-unavailable {color:var(--muted)}
+.prose table.sp-data-table .sp-best {color:var(--ink);font-weight:650}
+/* A number and its percent sign or unit must stay together in split view. */
+:root:not([data-mode=pdf]) :is(.sp-rows,.sp-block:has(> table.sp-data-table)) {overflow-x:auto}
+:root:not([data-mode=pdf]) .sp-rows {container-type:inline-size}
+@container (max-width:480px) {
+  .prose .sp-rows table.sp-data-table:has(tr > :nth-child(5)) :is(th,td) {
+    padding-inline:4px; font-size:12px;
+  }
+}
+.prose:not([data-design]) table.sp-data-table {table-layout:auto}
+.prose:not([data-design]) table.sp-data-table td.sp-number,
+.prose:not([data-design]) table.sp-compact-table.sp-data-table td {
+  white-space:pre; overflow-wrap:normal;
+}
+.prose:not([data-design=academic]) table.sp-data-table th.sp-col-group {
+  padding-block:5px;border-bottom-color:var(--hair);
+}
+.prose:not([data-design=academic]) table.sp-data-table thead tr + tr th {padding-top:5px}
+[data-pdf=academic] .prose table.sp-data-table .sp-best {
+  font-family:var(--bold-serif);font-weight:700;
+}
+[data-pdf=academic] .prose table.sp-data-table caption {
+  text-align:center;font-size:9.8pt;line-height:13pt;padding-bottom:5pt;
+}
+[data-pdf=academic] .prose table.sp-data-table caption .sp-chart-title {
+  font:inherit;font-weight:700;font-family:var(--bold-serif);margin:0;
+}
+/* The first header row can have fewer cells than the actual column count. */
+.prose table.sp-data-table:has(tbody > tr:first-child > td:nth-child(7)) {
+  table-layout:fixed;
+}
+.prose table.sp-data-table:has(tbody > tr:first-child > td:nth-child(8)) :is(th,td) {
+  padding-inline:.18em;font-size:12px;
+}
+.prose table.sp-data-table:has(tbody > tr:first-child > td:nth-child(16)) :is(th,td) {
+  padding-inline:1px;
+}

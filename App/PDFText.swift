@@ -3,13 +3,13 @@ import CoreText
 import Foundation
 import zlib
 
-/// Quartz sometimes encodes the shared PingFang glyph for 行 as the radical ⾏
+/// Quartz sometimes encodes the shared CJK glyph for 行 as the radical ⾏
 /// when it builds a PDF font subset. Keep the glyphs and positions untouched.
 /// Only process the classic xref layout emitted by our own CGContext.
 enum PDFText {
     static func preservingCharacters(in pdf: Data, source: String) -> Data {
-        let mapping = aliases(in: source)
-        guard !mapping.isEmpty,
+        let characters = Set(source.utf16)
+        guard characters.contains(where: { (0x3400...0x9fff).contains($0) }),
               let marker = pdf.range(of: Data("startxref\n".utf8), options: .backwards),
               let xref = Int(String(decoding: pdf[marker.upperBound...].prefix(while: { $0 != 10 }), as: UTF8.self)),
               xref > 0, xref < marker.lowerBound,
@@ -20,21 +20,25 @@ enum PDFText {
         let lines = section[..<trailer.lowerBound].split(separator: "\n")
         guard lines.count > 3, Int(lines[1].dropFirst(2)) == lines.count - 2 else { return pdf }
         let offsets = lines.dropFirst(2).map { Int($0.prefix(10)) ?? 0 }
-        var maps = Set<Int>()
+        var maps = [Int: String]()
         for offset in offsets where offset > 0 && offset < xref {
             let prefix = String(decoding: pdf[offset..<min(xref, offset+64)], as: UTF8.self)
             guard prefix.contains("/LastChar") || prefix.contains("/Type /Font"),
                   let end = pdf.range(of: Data("endobj".utf8), in: offset..<min(xref, offset+16384)),
                   let dictionary = String(data: pdf[offset..<end.lowerBound], encoding: .ascii) else { continue }
-            if dictionary.contains("PingFang"), let id = integer(after: "/ToUnicode", in: dictionary),
-               offsets.indices.contains(id) { maps.insert(id) }
+            guard let id = integer(after: "/ToUnicode", in: dictionary), offsets.indices.contains(id) else { continue }
+            if dictionary.contains("PingFang") { maps[id] = "PingFangSC-Regular" }
+            if dictionary.contains("Songti") { maps[id] = "STSongti-SC-Regular" }
         }
 
         // A PDF incremental update only replaces the affected ToUnicode streams.
         var output = pdf
         var entries = ""
-        for id in maps.sorted() {
-            guard let text = cmap(pdf, id: id, offset: offsets[id]),
+        var aliasesByFont = [String: [UInt16: UInt16]]()
+        for (id, font) in maps.sorted(by: { $0.key < $1.key }) {
+            if aliasesByFont[font] == nil { aliasesByFont[font] = aliases(for: characters, fontName: font) }
+            guard let mapping = aliasesByFont[font], !mapping.isEmpty,
+                  let text = cmap(pdf, id: id, offset: offsets[id]),
                   let corrected = correct(text, mapping) else { continue }
             entries += "\(id) 1\n" + String(format: "%010lld 00000 n \n", Int64(output.count))
             output.append(contentsOf: "\(id) 0 obj\n<< /Length \(corrected.utf8.count) >>\nstream\n".utf8)
@@ -51,11 +55,10 @@ enum PDFText {
 
     // Repair only unambiguous pairs present in this document. A literal radical
     // in a linguistic document must never be changed into an ideograph.
-    private static func aliases(in source: String) -> [UInt16: UInt16] {
-        let characters = Set(source.utf16)
+    private static func aliases(for characters: Set<UInt16>, fontName: String) -> [UInt16: UInt16] {
         let han = characters.filter { (0x3400...0x9fff).contains($0) }
         guard !han.isEmpty else { return [:] }
-        let font = CTFontCreateWithName("PingFangSC-Regular" as CFString, 14, nil)
+        let font = CTFontCreateWithName(fontName as CFString, 14, nil)
         let codes = Array(han) + Array(UInt16(0x2e80)...UInt16(0x2fd5))
         var glyphs = [CGGlyph](repeating: 0, count: codes.count)
         CTFontGetGlyphsForCharacters(font, codes, &glyphs, codes.count)

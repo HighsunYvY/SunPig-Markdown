@@ -1,6 +1,6 @@
 {
   "name": "sunpig-markdown-web",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -12,6 +12,7 @@
     "build": "npm run check && astro build"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
     "@codemirror/commands": "6.11.2",
     "@codemirror/lang-markdown": "6.5.3",
     "@codemirror/language": "6.13.1",
@@ -21,12 +22,15 @@
     "@lezer/common": "1.5.7",
     "@lezer/highlight": "1.2.5",
     "@lezer/markdown": "1.8.3",
+    "@mermaid-js/tiny": "12.4.1",
     "@shikijs/langs": "4.8.2",
     "@shikijs/themes": "4.8.2",
     "@tailwindcss/vite": "4.3.5",
     "astro": "7.5.3",
     "katex": "0.19.1",
     "markdown-it": "15.2.1",
+    "markdown-it-deflist": "4.0.0",
+    "markdown-it-footnote": "4.1.0",
     "shiki": "4.8.2",
     "tailwindcss": "4.3.5",
     "typescript": "5.9.3",

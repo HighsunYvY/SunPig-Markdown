@@ -2,7 +2,7 @@ import AppKit
 
 @main
 @MainActor
-final class Application: NSObject, NSApplicationDelegate {
+final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func main() {
         let app = NSApplication.shared
         let delegate = Application()
@@ -16,6 +16,32 @@ final class Application: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { DraftStorage.offerRecovery() }
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let urls = NSDocumentController.shared.recentDocumentURLs
+        for file in urls.prefix(20) {
+            let same = urls.filter { $0.lastPathComponent == file.lastPathComponent }.count > 1
+            let label = file.lastPathComponent + (same ? " – " + file.deletingLastPathComponent().lastPathComponent : "")
+            let item = menu.addItem(withTitle:label, action:#selector(openRecent(_:)), keyEquivalent:"")
+            item.representedObject = file
+            item.toolTip = file.path
+            item.target = self
+        }
+        if !urls.isEmpty { menu.addItem(.separator()) }
+        let clear = menu.addItem(withTitle:"清除菜单", action:#selector(NSDocumentController.clearRecentDocuments(_:)),
+                                 keyEquivalent:"")
+        clear.target = NSDocumentController.shared
+        clear.isEnabled = !urls.isEmpty
+    }
+
+    @objc private func openRecent(_ item: NSMenuItem) {
+        guard let file = item.representedObject as? URL else { return }
+        NSDocumentController.shared.openDocument(withContentsOf:file,display:true) { _,_,error in
+            if let error { NSApp.presentError(error) }
+        }
     }
 
     private func installMenus() {
@@ -36,11 +62,21 @@ final class Application: NSObject, NSApplicationDelegate {
         file.addItem(withTitle: "新建", action: #selector(NSDocumentController.newDocument(_:)), keyEquivalent: "n")
         file.addItem(withTitle: "打开…", action: #selector(NSDocumentController.openDocument(_:)), keyEquivalent: "o")
         file.addItem(.separator())
+        file.addItem(withTitle:"打开文件夹…", action:#selector(WriterWindow.chooseFolder(_:)),keyEquivalent:"o")
+            .keyEquivalentModifierMask = [.option,.command]
+        let recent = NSMenu(title:"打开最近使用")
+        recent.delegate = self
+        file.addItem(withTitle:recent.title,action:nil,keyEquivalent:"").submenu = recent
         file.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         file.addItem(withTitle: "保存", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
         file.addItem(withTitle: "另存为…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "S")
         file.addItem(.separator())
+        let styles = WriterWindow.makePDFStyleMenu()
+        file.addItem(withTitle: styles.title, action: nil, keyEquivalent: "").submenu = styles
+        file.addItem(withTitle: "排版与导出…", action: #selector(WriterWindow.layoutOptions(_:)), keyEquivalent: ",")
         file.addItem(withTitle: "导出 PDF…", action: #selector(WriterWindow.exportPDF(_:)), keyEquivalent: "E")
+        file.addItem(withTitle: "导出离线网页…", action: #selector(WriterWindow.exportHTML(_:)), keyEquivalent: "")
+        file.addItem(withTitle: "导出文稿包…", action: #selector(WriterWindow.exportProject(_:)), keyEquivalent: "")
         let edit = menu("编辑")
         for (label, command, key) in [("撤销", "undo", "z"), ("重做", "redo", "Z")] {
             let item = edit.addItem(withTitle: label, action: #selector(WriterWindow.performHistory(_:)), keyEquivalent: key)
@@ -62,10 +98,15 @@ final class Application: NSObject, NSApplicationDelegate {
                          keyEquivalent: String(i + 1)).tag = i
         }
         view.addItem(.separator())
+        view.addItem(withTitle:"文件侧边栏",action:#selector(WriterWindow.toggleFolder(_:)),keyEquivalent:"s")
+            .keyEquivalentModifierMask = [.control,.command]
         view.addItem(withTitle: "章节索引", action: #selector(WriterWindow.showOutline(_:)), keyEquivalent: "O")
         view.addItem(withTitle: "返回上一处", action: #selector(WriterWindow.goBack(_:)), keyEquivalent: "[")
         view.addItem(withTitle: "字数统计", action: #selector(WriterWindow.showStatistics(_:)), keyEquivalent: "I")
         view.addItem(withTitle: "切换纸张宽度", action: #selector(WriterWindow.togglePaper(_:)), keyEquivalent: "P")
+        view.addItem(withTitle: "写作页界", action: #selector(WriterWindow.toggleHints(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "并排分页预览", action: #selector(WriterWindow.toggleProof(_:)), keyEquivalent: "")
+        view.addItem(withTitle: "重新载入图表数据", action: #selector(WriterWindow.refreshCharts(_:)), keyEquivalent: "")
         view.addItem(withTitle: "外观", action: nil, keyEquivalent: "").submenu = AppearanceSettings.shared.makeMenu()
         view.addItem(.separator())
         view.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")

@@ -1,0 +1,77 @@
+.prose pre[data-unsupported]::before {
+  content: attr(data-unsupported);
+  display:block;
+  font: 500 12px/1.5 var(--sans);
+  color: var(--muted);
+  margin-bottom: 8px;
+  white-space: normal;
+}
+/* Reader and print use real links, native text and a shared visual rhythm. */
+.prose {line-break:strict;word-break:normal}
+.prose :is(p,li,dd,figcaption) {text-autospace:ideograph-alpha ideograph-numeric}
+.prose :is(a,code,pre,.math-inline,.math-block,.sp-chart) {text-autospace:no-autospace}
+.prose :is(code,a) {overflow-wrap:anywhere;hyphens:none}
+.prose .footnote-ref {font-size:.77em;line-height:0;vertical-align:super}
+.prose :is(.footnote-ref a,.footnote-backref) {text-decoration:none;color:var(--accent)}
+.prose .footnotes-sep {margin:30px 0 12px;width:86px}
+.prose .footnotes {font-size:.92em;color:var(--muted);line-height:1.6}
+.prose .footnotes li p {margin-bottom:.45em}
+.prose .footnotes li,.prose a[id] {scroll-margin-top:32px}
+.prose dt {font-weight:600;margin-top:1em}
+.prose dd {margin:.3em 0 .9em 1.6em}
+.prose :is(p.sp-bibliography,ol.sp-bibliography,ul.sp-bibliography) {font-size:.95em;line-height:1.6}
+.prose p.sp-bibliography {text-indent:-2em!important;padding-left:2em}
+.prose .sp-bibliography li {padding-left:.35em}
+.prose figure[data-align=left] > :is(img,a) {margin-inline:0 auto}
+.prose figure[data-align=right] > :is(img,a) {margin-inline:auto 0}
+.prose figure[data-align=left] > figcaption {text-align:left}
+.prose figure[data-align=right] > figcaption {text-align:right}
+#editor .cm-line:has(img[data-align=right]) {text-align:right}
+#editor .cm-line:has(img[data-align=center]) {text-align:center}
+.prose .sp-photos {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:center;justify-items:center}
+.prose .sp-photos > * {min-width:0;max-width:100%}
+.prose .sp-photos img {object-fit:contain}
+#reader {container-type:inline-size}
+@container (max-width:410px) {
+  :root:not([data-mode=pdf]) #reader:not(.sp-facing) .sp-photos {grid-template-columns:1fr}
+}
+.prose .sp-auto-label:not(.pdf-equation-number) {margin-right:.6em}
+.prose .sp-missing-ref {text-decoration:underline wavy #bd780d}
+.prose .math-block:has(.sp-auto-label) {position:relative;padding-inline:2.8em}
+.prose .math-block > .sp-auto-label {position:absolute;right:.25em;top:50%;transform:translateY(-50%);font-size:.94em}
+.prose a[data-local-link] {cursor:pointer}
+.sp-diagram-stage {position:fixed;top:0;left:-10000px;width:800px;pointer-events:none;visibility:hidden}
+.prose figure.sp-diagram {margin:1.4em auto;text-align:center}
+.prose .sp-diagram svg {display:block;max-width:100%;margin:auto}
+.prose .sp-diagram-error {text-align:left;color:var(--muted)}
+.sp-divider-handle {display:none;position:absolute;inset-block:0;left:var(--split,50%);width:9px;transform:translateX(-50%);cursor:col-resize;z-index:5;touch-action:none}
+.sp-divider-handle:where(:hover,:active,:focus-visible)::after {content:"";position:absolute;inset:0 3.5px;background:var(--accent);opacity:.58}
+[data-mode=split] #editor {flex:0 0 var(--split,50%)}
+[data-mode=split] .sp-divider-handle {display:block}
+[data-mode=pdf] #reader {container-type:normal}
+[data-mode=pdf] :is(#reader,.print-body) .prose .sp-contents-title {font-size:1.35em;color:var(--ink);font-weight:600;margin:0 0 1em}
+[data-mode=pdf] :is(#reader,.print-body) .prose .sp-contents-entry {display:flex;align-items:baseline;text-decoration:none;gap:1em;font-weight:400;margin:.36em 0}
+.sp-contents-entry span:first-child {flex:1;min-width:0}
+.sp-contents-entry .sp-target-page {width:5ch;text-align:right;font-variant-numeric:tabular-nums}
+[data-mode=pdf] a[data-ref^="page:"] {display:inline-block;text-indent:0;white-space:nowrap;text-align:center;font-variant-numeric:tabular-nums}
+[data-mode=pdf] .prose .pdf-english>strong:first-child {letter-spacing:normal;padding-left:0}
+
+.prose.sp-formatted > p:not(.sp-table-caption,.pdf-abstract,.pdf-keywords,.pdf-byline,.pdf-subtitle,.sp-bibliography) {
+  text-indent:var(--indent);text-align:var(--align);
+  margin-top:var(--paragraph-before);margin-bottom:var(--paragraph-after);
+}
+.prose.sp-formatted.sp-tight table :is(th,td) {padding:3px 5px;line-height:1.38}
+[data-mode=pdf] :is(#reader,.print-body) .sp-cover {
+  display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;
+  min-height:calc(var(--paper-height) * .84);gap:1em;color:var(--ink);
+}
+.sp-cover-name {font-weight:600;font-size:2.15em;line-height:1.25;max-width:92%;text-wrap:balance;margin-bottom:.6em}
+.sp-cover-credit {font-size:1.12em;line-height:1.5}
+.sp-cover-date {font-size:.94em;color:var(--muted)}
+[data-mode=pdf] .sp-diagram svg {max-height:calc(var(--paper-height) - 4px)}
+[data-mode=pdf] .pdf-tall-row :is(th,td) {vertical-align:top;line-height:1.6}
+[data-mode=pdf] .pdf-tall-row :is(th,td) :not(.katex *) {vertical-align:baseline}
+
+.sp-relink {margin-inline:10px}
+.sp-offline-stage {width:740px;position:fixed;left:-3000px;top:0;visibility:hidden;pointer-events:none}
+.sp-offline-stage .prose {color:#282828;font-family:var(--sans);font-size:14px;--ink:#181818;--text:#282828;--muted:#686868}

@@ -1,0 +1,24 @@
+/* Isolate paper colors, including in a dark editor. Offscreen measurement
+   must retain layout, so the staging column is hidden but never display:none. */
+.sp-proof-stage,.sp-proof-pages {
+  color-scheme:light;--surface:white;--ink:#181818;--text:#282828;--muted:#686868;
+  --marker:#8b8b8b;--rule:#ccc;--hair:rgba(0,0,0,.1);--quote:#cdcdcd;--inline-bg:#f0f0f0;--link:#101828;
+  --code-ink:#24292e;--code-bg:linear-gradient(45deg,#f9f9f9,#f7f7f8);
+  --gap:14px;--leading:24px;--accent:#0069d9;--head-factor:1;
+  --sans:"OpenAI Sans",-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+  font:400 14px/24px var(--sans);color:var(--text);letter-spacing:normal;
+}
+.sp-proof-stage {position:fixed;left:-5000px;top:0;visibility:hidden;pointer-events:none;width:var(--paper-width)}
+#reader.sp-facing {background:color-mix(in srgb,var(--surface),var(--ink) 6%);zoom:1!important;overflow-x:hidden}
+#reader.sp-facing > article {display:none}
+.sp-proof-pages {position:relative;overflow:hidden}
+.sp-sheet {position:absolute;overflow:hidden;background:white;transform-origin:0 0;box-shadow:0 1px 7px #0002}
+.sp-cut {position:absolute;overflow:hidden}
+.sp-sheet-label {position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:9pt/1.25 "Helvetica Neue",sans-serif;color:#737373;transform:translateY(-50%)}
+[data-pdf=academic] .sp-sheet-label {font:10.5pt/1.25 "Times New Roman",serif;color:black}
+.sp-guide-layer,.sp-proof-badge {position:absolute;pointer-events:none;user-select:none;font:11px/1.4 var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
+.sp-guide-layer {inset:0;overflow:hidden}
+.sp-proof-badge {right:16px;bottom:54px;border-radius:8px;padding:4px 8px;background:var(--surface);box-shadow:0 0 0 .5px var(--hair);max-width:86%}
+.sp-proof-badge:empty {display:none}
+.sp-page-tick {position:absolute;right:9px;transform:translateY(-50%);display:flex;align-items:center;gap:5px}
+.sp-page-tick::before {content:"";width:17px;height:1px;background:var(--rule)}

@@ -1,0 +1,20 @@
+/* The control travels with the reader, independent of the prose column. */
+:is([data-mode=read],[data-mode=split]) #reader {position:relative}
+#reader .sp-reader-action {
+  position:absolute;z-index:1;inset:0 auto auto 0;width:22px;height:22px;
+  color:var(--accent);border-radius:6px;cursor:pointer;
+  opacity:0;pointer-events:none;
+}
+#reader .sp-reader-action.shown {opacity:1;pointer-events:auto}
+#reader .sp-reader-action.code {color:var(--code-ink)}
+#reader .sp-reader-action[hidden],
+:root:not([data-mode=read],[data-mode=split]) #reader :is(.sp-reader-action,.sp-reader-status) {display:none}
+#reader .sp-reader-status {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);user-select:none;
+}
+@media (prefers-reduced-motion:no-preference) {
+  #reader .sp-reader-action {transition:opacity .1s ease-out}
+}
+@media print {
+  #reader :is(.sp-reader-action,.sp-reader-status) {display:none}
+}

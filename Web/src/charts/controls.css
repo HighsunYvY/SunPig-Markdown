@@ -1,0 +1,29 @@
+.prose .sp-result { position:relative; display:flow-root; margin:22px 0; }
+.prose .sp-result > .sp-chart, .prose .sp-result > .sp-rows > table { margin:0; }
+.prose .sp-result > .sp-chart + .sp-rows { margin-top:16px; }
+.prose .sp-result > [hidden] { display:none }
+.sp-plot-tools {
+  position:absolute; z-index:4; top:0; right:0; transform:translateY(-84%); display:flex;
+  gap:1px; padding:1px; border:1px solid var(--hair); border-radius:8px; background:var(--surface);
+  opacity:0; pointer-events:none; transition:opacity .12s;
+}
+.sp-result:is(:hover,:focus-within) .sp-plot-tools { opacity:1; pointer-events:auto }
+.sp-result .sp-plot-tools .sp-tool {
+  display:grid; place-items:center; width:25px; height:24px; padding:0; position:static;
+  background:transparent; color:var(--muted); border:none; border-radius:5px; cursor:pointer;
+}
+.sp-result .sp-plot-tools .sp-tool:is(:hover,:focus-visible) { background:var(--hair); color:var(--ink) }
+.sp-result .sp-plot-tools .sp-tool:disabled { opacity:.35; cursor:default }
+.sp-result .sp-plot-status:not(:empty) {
+  position:absolute; top:8px; right:0; z-index:4; background:var(--surface); color:var(--text);
+  border:1px solid var(--hair); padding:6px 9px; border-radius:6px; font:12px/18px var(--sans);
+}
+.sp-pages { display:flex; justify-content:flex-end; align-items:center; gap:10px; margin:5px 0 8px;
+  font:12px/18px var(--sans); color:var(--muted); font-variant-numeric:tabular-nums }
+.sp-pages button { color:var(--ink); cursor:pointer }
+.sp-pages button:disabled { opacity:.45; cursor:default }
+.sp-rows { scroll-margin-block-start:34px }
+
+@media (prefers-reduced-motion: reduce) {
+  .sp-plot-tools { transition:none }
+}
