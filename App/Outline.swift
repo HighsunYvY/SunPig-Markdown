@@ -92,6 +92,7 @@ private struct HeadingIndex {
 struct WaveOutline: View {
     let entries: [OutlineEntry]
     let currentLine: Int
+    let overPaper: Bool
     @Binding var showIndex: Bool
     let onJump: (Int) -> Void
 
@@ -101,7 +102,7 @@ struct WaveOutline: View {
     var body: some View {
         GeometryReader { geometry in
             let capacity = max(1, Int((geometry.size.height - 50) / WaveRail.pitch))
-            WaveRail(headings: index.visible, currentLine: currentLine,
+            WaveRail(headings: index.visible, currentLine: currentLine, overPaper: overPaper,
                      container: geometry.size, bookmarks: $bookmarks,
                      showIndex: $showIndex, onJump: onJump)
                 .onChange(of: entries, initial: true) {
@@ -130,6 +131,7 @@ private struct WaveRail: View {
 
     let headings: [Heading]
     let currentLine: Int
+    let overPaper: Bool
     let container: CGSize
     @Binding var bookmarks: Set<Heading.Bookmark>
     @Binding var showIndex: Bool
@@ -163,11 +165,14 @@ private struct WaveRail: View {
     var body: some View {
         let current = HeadingIndex.activeIndex(in: headings, line: currentLine)
         let highlighted = target ?? current
-        let idleOpacity = colorScheme == .dark ? 0.28 : 0.20
+        // Only the ticks sit on the paper. The bubble and index always
+        // inherit the user's chosen appearance.
+        let ink: Color = overPaper ? .black : .primary
+        let idleOpacity = !overPaper && colorScheme == .dark ? 0.28 : 0.20
         VStack(alignment: .leading, spacing: 0) {
             ForEach(headings.indices, id: \.self) { i in
                 Rectangle()
-                    .fill(Color.primary.opacity(i == highlighted ? 0.94 : idleOpacity))
+                    .fill(ink.opacity(i == highlighted ? 0.94 : idleOpacity))
                     // Scale the painted bar, keeping layout and hit targets fixed.
                     .frame(width: 26, height: 2)
                     .scaleEffect(x: length(at: i) / 26, y: 1, anchor: .leading)

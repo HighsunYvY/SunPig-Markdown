@@ -7,17 +7,28 @@ import PDFKit
 final class PDFNavigation: NSObject, ObservableObject {
     @Published private(set) var page = 0
     @Published private(set) var line = 1
+    @Published private(set) var outlineOverPaper = true
     @Published private(set) var singlePage = UserDefaults.standard.bool(forKey: "singlePage")
     func toggleDisplay() {
         singlePage.toggle()
         UserDefaults.standard.set(singlePage, forKey: "singlePage")
-        guard let view, let current = view.currentPage else { return }
+        guard let view, let pdf = view.document, let current = pdf.page(at: page) else { return }
+        let choice = chosenTarget
+        chosenTarget = nil
         view.displayMode = singlePage ? .singlePage : .singlePageContinuous
         view.autoScales = true
-        view.go(to: current)
+        if let choice, let anchor = anchors[choice.line], anchor.page == choice.page {
+            jump(choice.line)
+        } else {
+            view.go(to: current)
+            update()
+        }
     }
     private var starts: [Int] = []
     private var sections: [Int: [PagePlan.Bookmark]] = [:]
+    private var anchors: [Int: PagePlan.Bookmark] = [:]
+    private var chosenTarget: (page: Int, line: Int, scrollY: CGFloat)?
+    private var scrollY: CGFloat { view?.documentView?.enclosingScrollView?.contentView.bounds.minY ?? 0 }
     private var restoreLine = 1
     private weak var document: PDFDocument?
     private weak var view: PDFView?
@@ -28,6 +39,9 @@ final class PDFNavigation: NSObject, ObservableObject {
         document = nil
         starts = []
         sections = [:]
+        anchors = [:]
+        chosenTarget = nil
+        outlineOverPaper = true
         restoreLine = line
         self.line = line
         page = 0
@@ -37,6 +51,7 @@ final class PDFNavigation: NSObject, ObservableObject {
         self.document = document
         starts = plan.slices.map(\.line)
         sections = Dictionary(grouping: bookmarks, by: \.page)
+        anchors = Dictionary(bookmarks.map { ($0.section.line, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     func attach(to view: PDFView) {
@@ -45,6 +60,7 @@ final class PDFNavigation: NSObject, ObservableObject {
         self.view = view
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(update), name: .PDFViewPageChanged, object: view)
+        center.addObserver(self, selector: #selector(update), name: .PDFViewScaleChanged, object: view)
         if let clip = view.documentView?.enclosingScrollView?.contentView {
             clip.postsBoundsChangedNotifications = true
             center.addObserver(self, selector: #selector(update), name: NSView.boundsDidChangeNotification,
@@ -62,17 +78,46 @@ final class PDFNavigation: NSObject, ObservableObject {
         let rect = view.visibleRect
         let point = NSPoint(x: rect.midX, y: view.isFlipped ? rect.minY + 72 : rect.maxY - 72)
         guard let current = view.page(for: point, nearest: true) else { return }
-        let index = pdf.index(for: current)
+        // A continuous page usually reaches the left rail (14 pt inset).
+        // When zoomed out or in single-page mode it can sit in the gutter.
+        // The page is white even in dark mode. Avoid reading pixels or
+        // invalidating SwiftUI on scroll when that relationship is stable.
+        let paper = view.convert(current.bounds(for: view.displayBox), from: current)
+        let tick = rect.minX + 17
+        let overPaper = paper.minX <= tick && paper.maxX >= tick
+        if outlineOverPaper != overPaper { outlineOverPaper = overPaper }
+        var index = pdf.index(for: current)
         guard starts.indices.contains(index) else { return }
-        let y = view.convert(point, to: current).y
-        let active = sections[index]?.last(where: { $0.point.y >= y })?.section.line ?? starts[index]
+        // Near the end of a page PDFKit cannot scroll the requested heading
+        // all the way to the top. Keep the actual choice until the viewport
+        // moves, so "back to source" still goes to the selected section.
+        let active: Int
+        // At small scales more than one whole page can be visible.
+        if let choice = chosenTarget, abs(scrollY - choice.scrollY) < 0.5,
+           choice.page == index || (!singlePage && view.visiblePages.contains { pdf.index(for: $0) == choice.page }) {
+            index = choice.page
+            active = choice.line
+        } else {
+            chosenTarget = nil
+            let y = view.convert(point, to: current).y
+            active = sections[index]?.last(where: { $0.point.y >= y })?.section.line ?? starts[index]
+        }
         if page != index { page = index }
         if line != active { line = active }
     }
 
     func jump(_ line: Int) {
         restoreLine = line
+        chosenTarget = nil
         guard let view, let pdf = view.document else { return }
+        // A generated contents page or endnote can reuse a source line.
+        // An explicit heading always wins over the page-start estimate.
+        if let item = anchors[line], let target = pdf.page(at: item.page) {
+            view.go(to: PDFDestination(page: target, at: item.point))
+            chosenTarget = (item.page, line, scrollY)
+            update()
+            return
+        }
         let index = starts.lastIndex(where: { $0 <= line }) ?? 0
         guard let target = pdf.page(at: index) else { return }
         if let item = sections[index]?.last(where: { $0.section.line <= line }) {
@@ -83,9 +128,13 @@ final class PDFNavigation: NSObject, ObservableObject {
     }
 
     func move(_ offset: Int) {
-        guard starts.indices.contains(page + offset),
-              let view, let target = view.document?.page(at: page + offset) else { return }
+        let index = page + offset
+        guard starts.indices.contains(index),
+              let view, let target = view.document?.page(at: index) else { return }
+        chosenTarget = nil
         view.go(to: target)
+        chosenTarget = (index, starts[index], scrollY)
+        update()
     }
 }
 
@@ -110,6 +159,7 @@ struct PDFSurface: NSViewRepresentable {
         surface.displayMode = navigation.singlePage ? .singlePage : .singlePageContinuous
         surface.displayDirection = .vertical
         surface.displaysPageBreaks = true
+        surface.backgroundColor = .windowBackgroundColor
         surface.autoScales = true
         return surface
     }

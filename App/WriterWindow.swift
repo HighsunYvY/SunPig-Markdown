@@ -44,6 +44,7 @@ private struct Workspace: View {
                 }
             }
             WaveOutline(entries: editor.headings, currentLine: editor.mode == .pdf ? navigation.line : editor.currentLine,
+                        overPaper: editor.mode == .pdf && navigation.outlineOverPaper,
                         showIndex: $editor.showIndex, onJump: { editor.jump($0) })
                 .opacity((editor.mode == .pdf && editor.preview == nil) || editor.tableEditing ? 0 : 1)
                 .allowsHitTesting((editor.mode != .pdf || editor.preview != nil) && !editor.tableEditing)
