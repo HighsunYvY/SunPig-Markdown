@@ -1,0 +1,4 @@
+interface:
+  display_name: "SunPig 科学图表"
+  short_description: "将已保存的实验日志与汇总数据整理为可核验的 SunPig Markdown 图表"
+  default_prompt: "请用 $sunpig-graphics 从已保存的实验结果整理出可核验的数据和 SunPig Markdown 图表。"
