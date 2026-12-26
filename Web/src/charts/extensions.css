@@ -1,0 +1,20 @@
+.sp-chart .sp-heat-key { display: flex; max-width: 100%; gap: 6px; align-items: center }
+.sp-chart svg.sp-heat-scale {
+  width: 99px; min-width: 30px; height: 9px; border-radius: 2px; overflow: hidden;
+}
+.sp-chart svg.sp-pair-key { flex: none; width: 12px; height: 12px }
+/* The blue and orange ramps cross the text contrast threshold at
+   different opacities, especially against the dark reader surface. */
+.sp-chart svg text.sp-heat-value { font-weight: 500; fill: #000 }
+.sp-chart svg text.sp-heat-value.deep { fill: #fff }
+@media screen and (prefers-color-scheme: dark) {
+  :root:not([data-mode=pdf]) .sp-chart svg text.sp-heat-value { fill: #fff }
+  :root:not([data-mode=pdf]) .sp-chart svg text.sp-heat-value.bright { fill: #000 }
+}
+/* Interval endpoints and quartiles describe one observation. They do not
+   denote separate colour series in the inspection popup. */
+.sp-chart .sp-observations .sp-tip-line .sp-key { display: none }
+.sp-chart .sp-paired .sp-tip-line .sp-key { border-radius: 50% }
+.sp-chart .sp-paired .sp-tip-x + .sp-tip-line .sp-key {
+  border-radius: 50%; border: 1.8px solid currentColor; background: var(--surface);
+}

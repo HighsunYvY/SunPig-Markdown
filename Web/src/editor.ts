@@ -14,6 +14,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { tags } from "@lezer/highlight";
 import type { MarkdownConfig } from "@lezer/markdown";
 import { addImageHandle } from "./imageSize";
+import { disposeCharts, showCharts } from "./charts/bridge";
 
 type Render = (fragment: string) => string;
 type Span = { from: number; to: number };
@@ -62,6 +63,10 @@ class FragmentWidget extends WidgetType {
       other.revision === this.revision && other.altEnd === this.altEnd && other.table === this.table;
   }
 
+  destroy(el: HTMLElement) {
+    if (this.block) disposeCharts(el);
+  }
+
   toDOM(view: EditorView) {
     const el: HTMLElement = document.createElement(this.block ? "div" : "span");
     el.className = this.block ? "sp-block prose" : "sp-inline-widget";
@@ -72,6 +77,12 @@ class FragmentWidget extends WidgetType {
     if (!this.block && first?.tagName === "P") el.append(...Array.from(first.childNodes));
     else el.append(template.content);
     if (!el.hasChildNodes()) el.textContent = this.source;
+    if (this.block && el.querySelector(".sp-chart-source")) {
+      void showCharts(el, false, () => view.requestMeasure()).catch(() => {
+        el.textContent = this.source;
+        view.requestMeasure();
+      });
+    }
     if (this.table) {
       const table = el.querySelector("table");
       if (table) prepareTable(table);

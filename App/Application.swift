@@ -68,6 +68,7 @@ final class Application: NSObject, NSApplicationDelegate {
         view.addItem(withTitle: "返回上一处", action: #selector(WriterWindow.goBack(_:)), keyEquivalent: "[")
         view.addItem(withTitle: "字数统计", action: #selector(WriterWindow.showStatistics(_:)), keyEquivalent: "I")
         view.addItem(withTitle: "切换纸张宽度", action: #selector(WriterWindow.togglePaper(_:)), keyEquivalent: "P")
+        view.addItem(withTitle: "重新载入图表数据", action: #selector(WriterWindow.refreshCharts(_:)), keyEquivalent: "")
         view.addItem(withTitle: "外观", action: nil, keyEquivalent: "").submenu = AppearanceSettings.shared.makeMenu()
         view.addItem(.separator())
         view.addItem(withTitle: "进入全屏幕", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")

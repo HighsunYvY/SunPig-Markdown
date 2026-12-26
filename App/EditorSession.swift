@@ -38,6 +38,17 @@ private final class Messages: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
+        if message.name == "chartBridge" {
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
+                  let receiver, message.webView === receiver.webView, receiver.mode == .read || receiver.mode == .split,
+                  let request = message.body as? [String:String], let kind = request["kind"],
+                  let data = request["data"], receiver.copyChart(kind: kind, data: data) else {
+                replyHandler(nil, "复制失败，请减少选定的数据或图形。")
+                return
+            }
+            replyHandler(true, nil)
+            return
+        }
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
               let receiver, message.webView === receiver.webView, let encoded = message.body as? String,
               encoded.utf8.count <= 4 * (LocalResources.maxImageBytes / 3) else {
@@ -89,13 +100,16 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     private var backStack: [Int] = []
     var toolbarChanged: (() -> Void)?
     var canGoBack: Bool { !backStack.isEmpty }
+    let pasteboard: NSPasteboard
 
-    init(document: MarkdownDocument) {
+    init(document: MarkdownDocument, pasteboard: NSPasteboard = .general) {
         self.document = document
+        self.pasteboard = pasteboard
         let config = WKWebViewConfiguration()
         let handler = Messages()
         config.userContentController.add(handler, name: "documentBridge")
         config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "imageBridge")
+        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "chartBridge")
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig")
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig-asset")
@@ -107,6 +121,23 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         handler.receiver = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+    }
+
+    fileprivate func copyChart(kind: String, data: String) -> Bool {
+        let item = NSPasteboardItem()
+        guard !data.isEmpty, data.utf8.count <= 24 * 1024 * 1024 else { return false }
+        if kind == "tsv" {
+            guard item.setString(data, forType: .string),
+                  item.setString(data, forType: .tabularText) else { return false }
+        } else if kind == "png", let bytes = Data(base64Encoded: data),
+                  bytes.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]),
+                  let image = NSBitmapImageRep(data: bytes), image.pixelsWide > 0, image.pixelsHigh > 0,
+                  image.pixelsWide <= 16_000_000 / image.pixelsHigh {
+            guard item.setData(bytes, forType: .png) else { return false }
+            if let tiff = image.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+        } else { return false }
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([item])
     }
 
     fileprivate func importImage(_ encoded: String) async throws -> String {
@@ -146,8 +177,12 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         let folder = document?.imageFolder
         guard resources.documentFolder != folder else { return }
         resources.documentFolder = folder
+        refreshResources()
+    }
+
+    func refreshResources() {
         guard ready else { return }
-        call("window.sunpig.refreshImages()")
+        call("window.sunpig.refreshResources()")
         if mode == .pdf { switchTo(.pdf) }
     }
 
@@ -189,6 +224,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         if EditingMenu.searches.contains(name) {
             if mode == .read || mode == .pdf { switchTo(.source) }
         } else if !canEdit { return }
+        if name == "chartFile" { EditingMenu.chooseChartFile(self); return }
         call("window.sunpig.command(action)", ["action":name])
     }
 
@@ -294,6 +330,10 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
             }
         case "position":
             if let line = payload as? Int, line != currentLine { currentLine = line }
+        case "editChart":
+            guard let line = payload as? Int, line > 0, mode == .read || mode == .split else { return }
+            if mode == .read { switchTo(.source) }
+            jump(line)
         case "printReady":
             guard mode == .pdf, let payload = payload as? [String: Any],
                   payload["request"] as? Int == printRequest else { return }

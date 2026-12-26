@@ -230,6 +230,14 @@ function sourceLine(token: Token): string {
 md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
   const token = tokens[i]!;
   const code = token.content.replace(/\n$/, "");
+  const chart = token.type === "fence" && /^chart(?:\s+([a-z]+))?$/.exec(token.info.trim());
+  // markdown-it also accepts an unclosed fence at EOF. Keep the unfinished
+  // block readable as code rather than consuming the rest of the report.
+  if (chart && token.map && token.map[1] - token.map[0] === 2 +
+      (token.content ? code.split("\n").length : 0)) {
+    return '<template class="sp-chart-source" data-kind="' + (chart[1] ?? "") + '"' +
+      sourceLine(token) + ">" + escapeHTML(code) + "</template>\n";
+  }
   const lang = token.type === "fence" ? language(token.info, code) : undefined;
   const plain = () => "<pre><code>" + escapeHTML(code) + "</code></pre>";
   let html: string;

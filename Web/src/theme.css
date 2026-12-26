@@ -175,6 +175,11 @@ body { overflow:hidden; margin:0 }
 .prose :is(th,td) {padding:8px 9px;border-bottom:1px solid var(--hair);vertical-align:top;overflow-wrap:anywhere}
 .prose :is(th,td)[style*="text-align:right"] {font-variant-numeric:tabular-nums}
 .prose th {color:var(--ink);font-weight:550;text-align:left;border-color:var(--rule)}
+:root:not([data-pdf=academic]) .prose table {font-variant-numeric:tabular-nums}
+:root:not([data-pdf=academic]) .prose th {font-weight:600;font-size:12px;vertical-align:bottom}
+:root:not([data-pdf=academic]) .prose :is(th,td):first-child {padding-left:0}
+:root:not([data-pdf=academic]) .prose :is(th,td):last-child {padding-right:0}
+:root:not([data-pdf=academic]) .prose tr:last-child td {border-bottom:0}
 .prose img,.sp-inline-widget img {max-width:100%;height:auto;border-radius:9px;vertical-align:middle}
 .sp-image {display:inline-block;position:relative;max-width:100%;vertical-align:middle}
 .sp-image img {display:block;user-select:none;-webkit-user-drag:none}

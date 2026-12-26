@@ -120,7 +120,7 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         styleControl.setAccessibilityLabel(styleItem.label)
         styleItem.view = styleControl
         insertItem.label = "插入"
-        insertItem.toolTip = "插入或编辑表格，插入公式"
+        insertItem.toolTip = "插入表格、图表、公式或分页符"
         insertItem.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: "插入")
         let insertMenu = NSMenu(title: "插入")
         EditingMenu.insert(insertMenu)
@@ -259,6 +259,7 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     }
     @objc func goBack(_ sender: Any?) { if editor.mode != .pdf { editor.back() } }
     @objc func exportPDF(_ sender: Any?) { editor.exportPDF() }
+    @objc func refreshCharts(_ sender: Any?) { editor.refreshResources() }
     @objc func showStatistics(_ sender: Any?) { editor.showStats.toggle() }
     @objc func performEditorAction(_ sender: NSMenuItem) {
         if let action = sender.representedObject as? String { editor.command(action) }

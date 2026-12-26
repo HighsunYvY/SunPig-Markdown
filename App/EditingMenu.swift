@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import UniformTypeIdentifiers
 
 @MainActor
 enum EditingMenu {
@@ -40,14 +41,70 @@ enum EditingMenu {
         add(menu, "任务列表", "task", "checklist")
     }
 
+    private static let chartTypes = [
+        ("折线图", "line", "chart.xyaxis.line"), ("柱状图", "column", "chart.bar"),
+        ("条形图", "bar", "chart.bar.xaxis"), ("散点图", "scatter", "chart.dots.scatter"),
+        ("饼图", "pie", "chart.pie"), ("环形图", "donut", "circle.circle"),
+        ("数据表", "table", "tablecells"),
+        ("点区间图", "interval", "chart.bar.xaxis"), ("面积图", "area", "chart.line.uptrend.xyaxis"),
+        ("热力图", "heatmap", "square.grid.3x3.fill"), ("混淆矩阵", "confusion", "square.grid.3x3"),
+        ("直方图", "histogram", "chart.bar.fill"), ("箱线图", "box", "chart.bar.doc.horizontal"),
+        ("配对比较", "paired", "arrow.left.and.right"), ("时间线", "timeline", "timeline.selection")
+    ]
+
     static func insert(_ menu: NSMenu) {
         add(menu, "表格…", "table", "tablecells").toolTip = "插入表格，或编辑光标所在的表格"
+        let charts = NSMenu(title: "图表")
+        let item = menu.addItem(withTitle: charts.title, action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: "chart.xyaxis.line", accessibilityDescription: charts.title)
+        item.submenu = charts
+        add(charts, "引用数据文件…", "chartFile", "doc.badge.plus")
+        add(charts, "将所选图表的数据嵌入正文", "chartFreeze", "doc.on.doc")
+            .toolTip = "用当前已读取的行和列替换本地引用，嵌入上限 512 KiB，可撤销"
+        charts.addItem(.separator())
+        for (title, kind, icon) in chartTypes {
+            add(charts, title, "chart." + kind, icon).toolTip = "转换选中的数据或当前表格，也可以插入文件引用"
+        }
         menu.addItem(.separator())
         add(menu, "行内公式", "formula", "function")
         add(menu, "独立公式", "displayFormula", "sum")
         menu.addItem(.separator())
         add(menu, "PDF 分页符", "pageBreak", "rectangle.split.1x2")
             .toolTip = "让当前段落、标题或整个区块从新页开始"
+    }
+
+    static func chooseChartFile(_ editor: EditorSession) {
+        guard let window = editor.webView.window else { return }
+        guard let document = editor.document?.fileURL else {
+            editor.errorText = "请先保存 Markdown 文档，再引用文档目录内的数据文件。"
+            return
+        }
+        let root = document.deletingLastPathComponent().standardizedFileURL
+        let panel = NSOpenPanel()
+        panel.directoryURL = root
+        panel.prompt = "插入"
+        panel.message = "选择文档目录或子目录内的 UTF-8 数据文件（最大 4 MiB）。"
+        panel.resolvesAliases = false
+        panel.allowedContentTypes = ["csv", "tsv", "json", "jsonl"].compactMap { UTType(filenameExtension: $0) }
+        let choice = NSPopUpButton(frame: .zero, pullsDown: false)
+        choice.addItems(withTitles: chartTypes.map { $0.0 })
+        choice.sizeToFit()
+        choice.setAccessibilityLabel("图表类型")
+        panel.accessoryView = choice
+        panel.isAccessoryViewDisclosed = true
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let url = panel.url, editor.canEdit, document == editor.document?.fileURL else { return }
+            let base = root.pathComponents
+            let parts = url.standardizedFileURL.pathComponents
+            let relative = parts.dropFirst(base.count)
+            guard parts.starts(with: base), !relative.isEmpty, !relative.contains(where: { $0.hasPrefix(".") }) else {
+                editor.errorText = "请选择文档所在目录或其子目录内的普通数据文件。"
+                return
+            }
+            let kind = chartTypes[choice.indexOfSelectedItem].1
+            editor.call("window.sunpig.command(action, path)",
+                        ["action": "chart." + kind, "path": relative.joined(separator: "/")])
+        }
     }
 }
 

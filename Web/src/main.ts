@@ -3,6 +3,8 @@ import { createEditor } from "./editor";
 import { imageInput } from "./imageInput";
 import { renderBlock, renderDocument, extractHeadings, warmCode, writingStats, plainStats } from "./render";
 import { insertTable } from "./table";
+import { disposeCharts, showCharts, checkCharts, resetCharts, chartSources } from "./charts/bridge";
+import { insertChart } from "./charts/insert";
 import { insertFormula, formulaPreview } from "./formula";
 import { formatting, formatText } from "./format";
 import { documentSearch, showSearch, stepSearch } from "./search";
@@ -89,7 +91,7 @@ function scheduleSelection() {
       // Exclude the two alternative representations of each KaTeX formula.
       const range = selection.getRangeAt(0);
       const root = range.commonAncestorContainer;
-      const ignore = "pre,.math-inline,.math-block,.image-placeholder,[data-autolink]";
+      const ignore = "pre,.math-inline,.math-block,.image-placeholder,[data-autolink],.sp-chart,.sp-data-table";
       if (selection.isCollapsed) return send("selectionStats", null);
       if ((root instanceof Element ? root : root.parentElement)?.closest(ignore))
         return send("selectionStats", plainStats(""));
@@ -174,7 +176,14 @@ async function drawReader(line:number) {
   if (mode === "pdf" || doc !== renderedDoc) {
     const html = await renderDocument(doc.toString());
     if (token !== stamp) return;
+    disposeCharts(article);
     article.innerHTML = html;
+    if (article.querySelector(".sp-chart-source")) {
+      renderedDoc = null;
+      await showCharts(article, mode === "pdf");
+      if (token !== stamp) return;
+      if (mode === "pdf") checkCharts(article);
+    }
     prepareProse(article);
     // The PDF pass can add captions, split formulas and fit figures.
     // Never reuse that DOM for reading, editing or a second export.
@@ -239,12 +248,14 @@ function switchMode(to: Mode, paper: boolean, options: PDFLayout) {
     if (options.request === layout.request) failure(error);
   });
   else if (article.hasChildNodes()) {
+    disposeCharts(article);
     article.replaceChildren();
     renderedDoc = null;
     anchors=[];
   }
 }
 function load(text:string) {
+  resetCharts();
   ++stamp;
   lastLine=1;
   lastIndex="";
@@ -257,12 +268,14 @@ function load(text:string) {
   indexAndRefresh();
   if (mode==="read"||mode==="pdf") void drawReader(1).catch(failure);
 }
-function refreshImages() {
+function refreshResources() {
+  resetCharts();
+  ++stamp;
   renderedDoc = null;
   ed.refresh();
   if (mode === "read" || mode === "split") void drawReader(visibleLine()).catch(failure);
 }
-function command(action:string) {
+function command(action:string, path?:string) {
   if (mode === "read" || mode === "pdf" || document.querySelector("dialog:modal")) return;
   switch (action) {
     case "find": case "replace": return showSearch(view, action === "replace");
@@ -273,8 +286,16 @@ function command(action:string) {
   if (action === "redo") { redo(view); return; }
   if (searchPanelOpen(view.state)) closeSearchPanel(view);
   view.focus();
-  if (action === "table") insertTable(view);
-  else if (action === "formula" || action === "displayFormula") insertFormula(view, action === "displayFormula");
+  if (action === "chartFreeze") {
+    const {doc,selection} = view.state, scope = chartSources();
+    void import("./charts/freeze").then(({freeze}) => {
+      if (!scope.closed && view.state.doc === doc && view.state.selection.eq(selection)) return freeze(view, scope);
+    }).catch(e => { if (!scope.closed) failure(e); });
+  } else if (action === "table") insertTable(view);
+  else if (action.startsWith("chart.")) {
+    const error = insertChart(view, action.slice(6), path);
+    if (error) failure(error);
+  } else if (action === "formula" || action === "displayFormula") insertFormula(view, action === "displayFormula");
   else formatText(view, action);
 }
 document.addEventListener("click",e=>{
@@ -290,5 +311,11 @@ document.addEventListener("click",e=>{
     if(node?.dataset.line) go(Number(node.dataset.line));
   }
 });
-Object.assign(window,{sunpig:{load,switchMode,go,command,refreshImages}});
+window.addEventListener("pagehide", resetCharts);
+window.addEventListener("sunpigEditChart", event => {
+  if (mode !== "read" && mode !== "split") return;
+  const line = Number((event as CustomEvent).detail);
+  if (Number.isSafeInteger(line) && line > 0 && line <= view.state.doc.lines) send("editChart", line);
+});
+Object.assign(window,{sunpig:{load,switchMode,go,command,refreshResources}});
 send("ready");

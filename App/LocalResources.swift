@@ -9,6 +9,8 @@ import WebKit
 final class LocalResources: NSObject, WKURLSchemeHandler {
     var documentFolder: URL?
     nonisolated static let maxImageBytes = 24 * 1024 * 1024
+    private nonisolated static let maxChartBytes = 4 * 1024 * 1024
+    private static let editorOrigin = "sunpig://app"
     private nonisolated static let imageExtensions = ["png", "jpg", "gif", "webp", "heic", "avif"]
 
     private enum ImageError: String, LocalizedError {
@@ -31,14 +33,23 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
     private var pending: [ObjectIdentifier: Task<Resource, Error>] = [:]
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, task.request.httpMethod == "GET" else {
+        guard let url = task.request.url, task.request.httpMethod == "GET",
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             task.didFailWithError(URLError(.unsupportedURL))
             return
+        }
+        let chartData = parts.scheme == "sunpig-asset" && parts.host == "data"
+        if chartData {
+            guard webView.url?.absoluteString == Self.editorOrigin + "/index.html",
+                  task.request.value(forHTTPHeaderField: "Origin") == Self.editorOrigin else {
+                task.didFailWithError(URLError(.noPermissionsToReadFile))
+                return
+            }
         }
         let root = documentFolder
         let key = ObjectIdentifier(task)
         let loader = Task.detached(priority: .userInitiated) {
-            try Self.read(url, documentFolder: root)
+            try Self.read(parts, documentFolder: root)
         }
         pending[key] = loader
         Task { @MainActor [weak self] in
@@ -54,7 +65,7 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
                     "Content-Type": resource.contentType,
                     "Content-Length": String(resource.data.count),
                     "X-Content-Type-Options": "nosniff",
-                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Allow-Origin": chartData ? Self.editorOrigin : "*",
                     "Cache-Control": "no-store"
                 ]
                 guard let response = HTTPURLResponse(url: url, statusCode: 200,
@@ -74,10 +85,9 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
         pending.removeValue(forKey: ObjectIdentifier(task))?.cancel()
     }
 
-    private nonisolated static func read(_ url: URL, documentFolder: URL?) throws -> Resource {
+    private nonisolated static func read(_ parts: URLComponents, documentFolder: URL?) throws -> Resource {
         try Task.checkCancellation()
-        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              parts.user == nil, parts.password == nil, parts.port == nil,
+        guard parts.user == nil, parts.password == nil, parts.port == nil,
               parts.percentEncodedPath.hasPrefix("/"),
               let path = String(parts.percentEncodedPath.dropFirst()).removingPercentEncoding,
               !path.isEmpty, path.utf8.first != 0x2F, !path.contains("\\"),
@@ -100,6 +110,18 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             }
             let bytes = try readFile(root.appendingPathComponent("Web", isDirectory: true), path: path)
             return Resource(data: bytes, contentType: type)
+
+        case ("sunpig-asset", "data"):
+            guard let root = documentFolder, root.isFileURL, (root.host ?? "").isEmpty,
+                  parts.query == nil, parts.fragment == nil, path.utf8.count < Int(MAXPATHLEN),
+                  ["csv", "tsv", "json", "jsonl"].contains(ext) else {
+                throw URLError(.noPermissionsToReadFile)
+            }
+            let bytes = try readChartData(root, path: path)
+            guard !bytes.contains(0), String(data: bytes, encoding: .utf8) != nil else {
+                throw URLError(.cannotDecodeContentData)
+            }
+            return Resource(data: bytes, contentType: "text/plain; charset=utf-8")
 
         case ("sunpig-asset", "local"):
             guard let root = documentFolder, root.isFileURL, ext == "jpeg" || imageExtensions.contains(ext),
@@ -210,16 +232,49 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
         return try readFile(in: directory, path: path)
     }
 
-    private nonisolated static func readFile(in directory: Int32, path: String) throws -> Data {
+    // Inspect directory descriptors as well as the file. A relative path can
+    // otherwise enter a hidden directory or cross a network mount.
+    private nonisolated static func checkChartEntry(_ fd: Int32) throws {
+        var info = stat()
+        var volume = statfs()
+        guard fstat(fd, &info) == 0, info.st_flags & UInt32(UF_HIDDEN) == 0,
+              fstatfs(fd, &volume) == 0, volume.f_flags & UInt32(MNT_LOCAL) != 0 else {
+            throw URLError(.noPermissionsToReadFile)
+        }
+    }
+
+    private nonisolated static func readChartData(_ folder: URL, path: String) throws -> Data {
+        let parts = path.utf8.split(separator: 0x2F, omittingEmptySubsequences: false)
+        guard let name = parts.last, parts.allSatisfy({ !$0.isEmpty && ($0.first != 0x2E || $0.count == 1) }) else {
+            throw URLError(.badURL)
+        }
+        let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
+        var directory = Darwin.open(folder.path, flags)
+        guard directory >= 0 else { throw URLError(.noPermissionsToReadFile) }
+        defer { Darwin.close(directory) }
+        try checkChartEntry(directory)
+        for part in parts.dropLast() where !part.elementsEqual(".".utf8) {
+            try Task.checkCancellation()
+            let child = Darwin.openat(directory, String(decoding: part, as: UTF8.self), flags)
+            guard child >= 0 else { throw URLError(.noPermissionsToReadFile) }
+            Darwin.close(directory)
+            directory = child
+            try checkChartEntry(directory)
+        }
+        return try readFile(in: directory, path: String(decoding: name, as: UTF8.self), chartData: true)
+    }
+
+    private nonisolated static func readFile(in directory: Int32, path: String, chartData: Bool = false) throws -> Data {
         let fd = Darwin.openat(directory, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
         guard fd >= 0 else { throw URLError(.fileDoesNotExist) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_size > 0, info.st_size <= maxImageBytes else {
+              info.st_size > 0, info.st_size <= (chartData ? maxChartBytes : maxImageBytes) else {
             throw URLError(.cannotOpenFile)
         }
+        if chartData { try checkChartEntry(fd) }
         let size = Int(info.st_size)
         var data = Data(capacity: size)
         while data.count < size {
