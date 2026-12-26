@@ -3,102 +3,97 @@
 [data-mode=pdf] body {overflow:auto}
 [data-mode=pdf] :is(#workspace,#reader) {display:block;height:auto;overflow:visible}
 [data-mode=pdf] #reader .prose {
+  display:flow-root;width:var(--paper-width);max-width:none;margin:0;padding:0;
+}
+[data-mode=pdf] #reader .prose > :first-child {margin-top:0}
+[data-mode=pdf] #reader .prose > :last-child {margin-bottom:0}
+[data-mode=pdf] .prose pre {overflow:visible}
+[data-mode=pdf] .prose .math-block {overflow:visible}
+[data-mode=pdf] .prose img {max-height:var(--paper-height);object-fit:contain}
+/* The hidden MathML layer would duplicate the visible glyphs in PDF text. */
+[data-mode=pdf] .katex-mathml {display:none}
+[data-mode=pdf] .math-block .katex-display {margin:0;overflow:visible}
+[data-mode=pdf] .pdf-wrap-math > .katex > .katex-html {
+  display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;row-gap:.6em;
+}
+/* Academic changes only the fresh PDF column, never the editing surface. */
+[data-pdf=academic] #reader .prose {
   --ink:#151515;
   --link:var(--ink);
   --code-bg:#f5f5f5;
   --code-ink:#222;
   --gap:9pt;
   --bold-serif:KaTeX_Main,"FZCuSong-B09","Songti SC",serif;
-  display:flow-root;width:150mm;max-width:none;margin:0;padding:0;
   color:var(--ink);letter-spacing:normal;
   font:11pt/17.6pt KaTeX_Main,"FZShuSong-Z01","Songti SC","STSong",serif;
 }
-[data-mode=pdf] .prose p {margin:0;text-align:justify;text-wrap:pretty;line-break:strict}
-[data-mode=pdf] .prose > p {text-indent:2em}
-[data-mode=pdf] .prose a[href] {text-decoration-thickness:.5pt}
-[data-mode=pdf] .prose blockquote {
+[data-pdf=academic] .prose p {margin:0;text-align:justify;text-wrap:pretty;line-break:strict}
+[data-pdf=academic] .prose > p {text-indent:2em}
+[data-pdf=academic] .prose a[href] {text-decoration-thickness:.5pt}
+[data-pdf=academic] .prose blockquote {
   border-left:1pt solid #666;margin:9pt 1.5em;padding-left:1em;
 }
-[data-mode=pdf] .prose :is(ul,ol) {margin-block:5pt}
-[data-mode=pdf] .prose :is(h1,h2,h3,h4,h5,h6,strong,th) {
+[data-pdf=academic] .prose :is(ul,ol) {margin-block:5pt}
+[data-pdf=academic] .prose :is(h1,h2,h3,h4,h5,h6,strong,th) {
   font-family:var(--bold-serif);font-weight:700;font-synthesis-weight:none;
 }
-[data-mode=pdf] .prose :is(h1,h2,h3,h4,h5,h6) {
+[data-pdf=academic] .prose :is(h1,h2,h3,h4,h5,h6) {
   margin:13pt 0 5pt;letter-spacing:normal;line-height:1.25;
 }
-[data-mode=pdf] .prose h1 {font-size:17pt}
-[data-mode=pdf] .prose h2 {font-size:15pt}
-[data-mode=pdf] .prose h3 {font-size:12.4pt}
-[data-mode=pdf] .prose :is(h4,h5,h6) {font-size:11pt}
-[data-mode=pdf] .pdf-section-number {margin-right:1em}
+[data-pdf=academic] .prose h1 {font-size:17pt}
+[data-pdf=academic] .prose h2 {font-size:15pt}
+[data-pdf=academic] .prose h3 {font-size:12.4pt}
+[data-pdf=academic] .prose :is(h4,h5,h6) {font-size:11pt}
+[data-pdf=academic] .pdf-section-number {margin-right:1em}
 
-[data-mode=pdf] .prose .pdf-title {
+[data-pdf=academic] .prose .pdf-title {
   font:700 23.5pt/1.2 KaTeX_Main,"FZXiaoBiaoSong-B05","Songti SC",serif;
   text-align:center;margin:0 0 10pt;
 }
-[data-mode=pdf] .prose .pdf-title:has(+ .pdf-subtitle) {margin-bottom:2pt}
-[data-mode=pdf] .prose :is(.pdf-subtitle,.pdf-byline) {text-align:center;text-indent:0}
-[data-mode=pdf] .prose .pdf-subtitle {font-size:14pt;line-height:1.2;font-style:italic;margin-bottom:7pt}
-[data-mode=pdf] .prose .pdf-byline {margin-bottom:10pt}
-[data-mode=pdf] .prose :is(.pdf-abstract,.pdf-keywords) {
+[data-pdf=academic] .prose .pdf-title:has(+ .pdf-subtitle) {margin-bottom:2pt}
+[data-pdf=academic] .prose :is(.pdf-subtitle,.pdf-byline) {text-align:center;text-indent:0}
+[data-pdf=academic] .prose .pdf-subtitle {font-size:14pt;line-height:1.2;font-style:italic;margin-bottom:7pt}
+[data-pdf=academic] .prose .pdf-byline {margin-bottom:10pt}
+[data-pdf=academic] .prose :is(.pdf-abstract,.pdf-keywords) {
   margin-inline:4.5%;font-size:10.15pt;line-height:15.6pt;text-indent:0;
 }
-[data-mode=pdf] .pdf-abstract > strong:first-child {
+[data-pdf=academic] .pdf-abstract > strong:first-child {
   display:block;text-align:center;letter-spacing:.5em;
   padding-left:.5em;margin-bottom:3pt;font-size:10.7pt;
 }
-[data-mode=pdf] .prose .pdf-keywords {margin-top:3pt}
+[data-pdf=academic] .prose .pdf-keywords {margin-top:3pt}
 
-[data-mode=pdf] .prose .katex {font-size:1em}
-[data-mode=pdf] .pdf-with-mark {display:inline-block;max-width:100%;text-indent:0}
-[data-mode=pdf] .prose .math-block {
+[data-pdf=academic] .prose .katex {font-size:1em}
+[data-pdf=academic] .prose .math-block {
   position:relative;overflow:visible;text-align:center;margin:4pt 0;padding-block:4pt;
 }
-[data-mode=pdf] .math-block:is(:has(> .pdf-equation-number),.pdf-continued) {padding-inline:3em}
-[data-mode=pdf] .math-block .katex-display {margin:0;overflow:visible}
-[data-mode=pdf] .pdf-wrap-math > .katex > .katex-html {
-  display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;row-gap:.6em;
-}
-[data-mode=pdf] .pdf-equation-number {
+[data-pdf=academic] .math-block:is(:has(> .pdf-equation-number),.pdf-continued) {padding-inline:3em}
+[data-pdf=academic] .pdf-equation-number {
   position:absolute;right:0;top:50%;transform:translateY(-50%);white-space:nowrap;
 }
 
-[data-mode=pdf] .prose img {max-height:245mm;object-fit:contain;border-radius:0}
-[data-mode=pdf] .prose figure {margin:9pt 2%;text-align:center}
-[data-mode=pdf] .prose figure img {display:block;margin-inline:auto}
-[data-mode=pdf] .prose figure > a {display:block;width:fit-content;max-width:100%;margin-inline:auto}
-[data-mode=pdf] .prose :is(figcaption,.pdf-caption) {
-  text-align:center;text-indent:0;font-size:9.8pt;line-height:13pt;
+[data-pdf=academic] .prose img {max-height:245mm;object-fit:contain;border-radius:0}
+[data-pdf=academic] .prose figure {margin:9pt 2%;text-align:center}
+[data-pdf=academic] .prose :is(figcaption,.sp-table-caption) {
+  color:var(--ink);text-align:center;text-indent:0;font-size:9.8pt;line-height:13pt;
 }
-[data-mode=pdf] .prose figcaption {margin-top:5pt}
-[data-mode=pdf] .prose .pdf-caption {margin:9pt 0 5pt}
-[data-mode=pdf] :is(figcaption,.pdf-caption) > em:only-child {font-style:normal}
-[data-mode=pdf] .prose .pdf-caption + table {margin-top:0}
-[data-mode=pdf] .prose table {
-  margin:9pt auto;border-block:1pt solid var(--ink);
+[data-pdf=academic] .prose .sp-table-caption {margin:9pt 0 5pt}
+[data-pdf=academic] :is(figcaption,.sp-table-caption) > em:only-child {font-style:normal}
+[data-pdf=academic] .prose .sp-table-caption + table {margin-top:0}
+[data-pdf=academic] .prose table {
+  table-layout:fixed;margin:9pt auto;border-block:1pt solid var(--ink);
   font-size:10.5pt;line-height:14pt;font-variant-numeric:tabular-nums;
 }
-[data-mode=pdf] .prose :is(th,td) {
+[data-pdf=academic] .prose :is(th,td) {
   border:0;text-align:center;vertical-align:middle;padding:2.25pt .35em;
 }
-[data-mode=pdf] .prose th {border-bottom:.6pt solid var(--ink)}
-/* Each side of the cut gets its own rule, independent of subpixel rounding. */
-[data-mode=pdf] .prose .pdf-repeat th,
-[data-mode=pdf] .prose tr:has(+ .pdf-repeat) td {position:relative}
-[data-mode=pdf] .prose .pdf-repeat th::before,
-[data-mode=pdf] .prose tr:has(+ .pdf-repeat) td::after {
-  content:"";position:absolute;inset-inline:0;height:1pt;background:var(--ink);
-}
-[data-mode=pdf] .prose .pdf-repeat th::before {top:0}
-[data-mode=pdf] .prose tr:has(+ .pdf-repeat) td::after {bottom:0}
-[data-mode=pdf] .prose table:has(th:nth-child(8)) :is(th,td) {font-size:9pt;padding-inline:.15em}
+[data-pdf=academic] .prose .pdf-tall-row td {vertical-align:top}
+[data-pdf=academic] .prose th {border-bottom:.6pt solid var(--ink)}
+[data-pdf=academic] .prose table:has(th:nth-child(8)) :is(th,td) {font-size:9pt;padding-inline:.15em}
 
-[data-mode=pdf] .prose :is(code,pre) {font:9.3pt/13.1pt Menlo,monospace;border-radius:0}
-[data-mode=pdf] .prose :not(pre)>code {background:none;padding:0}
-[data-mode=pdf] .prose pre {
+[data-pdf=academic] .prose :is(code,pre) {font:9.3pt/13.1pt Menlo,monospace;border-radius:0}
+[data-pdf=academic] .prose :not(pre)>code {background:none;padding:0}
+[data-pdf=academic] .prose pre {
   margin:9pt 0;padding:10pt 11pt;border:0;overflow:visible;text-align:left;
 }
-[data-mode=pdf] .prose .shiki span {color:var(--code-ink)!important}
-
-[data-mode=pdf] #reader .prose > :first-child {margin-top:0}
-[data-mode=pdf] #reader .prose > :last-child {margin-bottom:0}
+[data-pdf=academic] .prose .shiki span {color:var(--code-ink)!important}

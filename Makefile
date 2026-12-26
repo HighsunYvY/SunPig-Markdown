@@ -5,7 +5,7 @@ APP := build/SunPig Markdown.app
 CONTENTS := $(APP)/Contents
 export ASTRO_TELEMETRY_DISABLED := 1
 
-.PHONY: all deps web native bundle run check
+.PHONY: all deps web native bundle preview run check
 all: bundle
 
 deps: Web/node_modules/.sunpig-install
@@ -27,6 +27,11 @@ check: deps
 bundle: web native
 	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources/Web"
 	cp Resources/Info.plist "$(CONTENTS)/Info.plist"
+ifeq ($(PREVIEW),1)
+	plutil -replace CFBundleIdentifier -string app.sunpig.markdown.preview "$(CONTENTS)/Info.plist"
+	plutil -replace CFBundleName -string "SunPig Markdown Preview" "$(CONTENTS)/Info.plist"
+	plutil -replace CFBundleDisplayName -string "SunPig Markdown Preview" "$(CONTENTS)/Info.plist"
+endif
 	cp ".build/$(CONFIG)/SunPigMarkdown" "$(CONTENTS)/MacOS/"
 	rsync -a --delete Web/dist/ "$(CONTENTS)/Resources/Web/"
 	cp LICENSE "$(CONTENTS)/Resources/"
@@ -39,6 +44,10 @@ bundle: web native
 		codesign --verify --strict "$$stage/SunPig Markdown.app"; \
 		ditto --norsrc --noextattr "$$stage/SunPig Markdown.app" "$(APP)"
 	@echo "已生成 $(APP)"
+
+# Keep a local trial alongside the regular app, with separate preferences.
+preview:
+	$(MAKE) bundle PREVIEW=1 APP="build/SunPig Markdown Preview.app"
 
 run: bundle
 	open "$(APP)"

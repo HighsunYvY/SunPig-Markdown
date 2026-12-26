@@ -3,6 +3,27 @@ import { renderFormula } from "./render";
 // Prefer wrapping or a page break to shrinking a formula by more than 10%.
 const minScale = 0.9;
 
+// A fraction or matrix in a sentence can be wider than its containing
+// block (especially in table cells). Only reduce indivisible KaTeX bases;
+// ordinary inline equations retain their natural line breaks.
+export function fitInlineMath(root: Element) {
+  const changes: {el: HTMLElement; scale: number}[] = [];
+  for (const inline of root.querySelectorAll<HTMLElement>(".math-inline")) {
+    const parent = inline.closest<HTMLElement>("p,li,td,th,figcaption,h1,h2,h3,h4,h5,h6");
+    if (!parent) continue;
+    const style = getComputedStyle(parent);
+    const width = parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2;
+    const punctuation = inline.classList.contains("math-with-mark") ? parseFloat(style.fontSize) : 0;
+    const bases = inline.querySelectorAll<HTMLElement>(".katex-html > .katex-base");
+    bases.forEach((el, i) => {
+      const room = width - (i === bases.length - 1 ? punctuation : 0);
+      const needed = el.getBoundingClientRect().width;
+      if (room > 0 && needed > room) changes.push({el, scale: room / needed});
+    });
+  }
+  for (const {el, scale} of changes) el.style.zoom = String(scale);
+}
+
 // KaTeX marks legal breaks after binary and relational operators with separate
 // bases. Keep fractions, radicals, matrices and their delimiters intact.
 export function fitMath(root: Element) {

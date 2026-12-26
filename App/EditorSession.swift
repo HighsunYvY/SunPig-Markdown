@@ -73,7 +73,13 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var paper = true
     @Published var ready = false
     @Published var errorText: String?
-    @Published var preview: PDFDocument?
+    @Published private(set) var preview: PDFDocument?
+    @Published private(set) var pdfStyle = PDFStyle.preferred
+    let pdfNavigation = PDFNavigation()
+    private(set) var pdfIssues: [PDFIssue] = []
+    private(set) var pdfTail: PagePlan.Tail?
+    private var returnMode: WritingMode = .live
+    private var printRequest = 0
     @Published private(set) var importingImages = false
     private var deferredActions: [() -> Void] = []
     private var requestedMode: WritingMode?
@@ -146,6 +152,8 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func start() {
+        printing?.cancel()
+        printRequest += 1
         errorText = nil
         ready = false
         tableEditing = false
@@ -184,7 +192,25 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         call("window.sunpig.command(action)", ["action":name])
     }
 
-    func switchTo(_ next: WritingMode) {
+    func setPDFStyle(_ style: PDFStyle) {
+        guard ready, !tableEditing, style != pdfStyle else { return }
+        pdfStyle = style
+        PDFStyle.preferred = style
+        switchTo(mode)
+    }
+
+    func editFromPDF(_ line: Int) {
+        guard mode == .pdf else { return }
+        switchTo(returnMode)
+        jump(line, remember: false)
+    }
+
+    func toggleCompactTail() {
+        guard mode == .pdf, let pdfTail else { return }
+        switchTo(.pdf, compact: pdfTail == .available)
+    }
+
+    func switchTo(_ next: WritingMode, compact: Bool = false) {
         guard ready, !tableEditing else { return }
         if next == .pdf { showStats = false; showIndex = false }
         if importingImages && (next == .read || next == .pdf) {
@@ -193,18 +219,27 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         }
         requestedMode = nil
         printing?.cancel()
+        printRequest += 1
+        if mode == .live || mode == .source || mode == .split { returnMode = mode }
+        if mode == .pdf || next == .pdf {
+            pdfNavigation.reset(to: mode == .pdf ? pdfNavigation.line : currentLine)
+        }
         mode = next
         if next != .pdf { exporting = false }
+        pdfIssues = []
+        pdfTail = nil
         preview = nil
         pdfData = nil
         errorText = nil
         toolbarChanged?()
-        call("window.sunpig.switchMode(mode, paper)", ["mode": next.rawValue, "paper":paper])
+        call("window.sunpig.switchMode(mode, paper, layout)",
+             ["mode": next.rawValue, "paper": paper, "layout": pdfStyle.layout(request: printRequest, compact: compact)])
         if next != .pdf { webView.window?.makeFirstResponder(webView) }
     }
 
     func jump(_ line: Int, remember: Bool = true) {
-        guard !tableEditing, mode != .pdf else { return }
+        guard !tableEditing else { return }
+        if mode == .pdf { pdfNavigation.jump(line); return }
         if remember && currentLine != line {
             backStack.append(currentLine)
             if backStack.count > 100 { backStack.remove(at: 1) }
@@ -260,14 +295,22 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         case "position":
             if let line = payload as? Int, line != currentLine { currentLine = line }
         case "printReady":
-            guard mode == .pdf, let payload,
-                  let data = try? JSONSerialization.data(withJSONObject: payload),
-                  let plan = try? JSONDecoder().decode(PagePlan.self, from: data) else { return }
+            guard mode == .pdf, let payload = payload as? [String: Any],
+                  payload["request"] as? Int == printRequest else { return }
+            guard let data = try? JSONSerialization.data(withJSONObject: payload),
+                  let plan = try? JSONDecoder().decode(PagePlan.self, from: data) else {
+                exporting = false
+                errorText = "无法读取分页信息。"
+                return
+            }
             printing?.cancel()
+            let style = pdfStyle
             printing = Task { [weak self] in
                 guard let self else { return }
                 do {
-                    let pages = try await plan.compose(in: webView)
+                    let bookmarks = plan.bookmarks(for: style)
+                    let pages = try await plan.compose(in: webView, style: style, bookmarks: bookmarks)
+                    try Task.checkCancellation()
                     let source = document?.contents ?? ""
                     let bytes = await Task.detached(priority: .userInitiated) {
                         PDFText.preservingCharacters(in: pages, source: source)
@@ -276,8 +319,13 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
                     guard let pdf = PDFDocument(data: bytes), pdf.pageCount > 0 else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
+                    guard printRequest == plan.request else { return }
+                    pdfNavigation.prepare(plan, bookmarks: bookmarks, document: pdf)
+                    pdfIssues = plan.issues
+                    pdfTail = plan.tail
                     pdfData = bytes
                     preview = pdf
+                    toolbarChanged?()
                     if exporting { exporting = false; exportPDF() }
                 } catch {
                     if !Task.isCancelled {
@@ -287,6 +335,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
                 }
             }
         case "failure":
+            exporting = false
             errorText = payload as? String ?? "文档渲染失败"
         default: break
         }

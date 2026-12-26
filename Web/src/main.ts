@@ -1,3 +1,4 @@
+import { prepareProse } from "./prose";
 import { createEditor } from "./editor";
 import { imageInput } from "./imageInput";
 import { renderBlock, renderDocument, extractHeadings, warmCode, writingStats, plainStats } from "./render";
@@ -8,8 +9,7 @@ import { documentSearch, showSearch, stepSearch } from "./search";
 import { EditorView } from "@codemirror/view";
 import { undo, redo } from "@codemirror/commands";
 import { closeSearchPanel, searchPanelOpen } from "@codemirror/search";
-import { pages } from "./pagination";
-import { preparePDF } from "./pdfClassic";
+import type { PDFLayout } from "./pagination";
 
 type Mode = "live" | "source" | "split" | "read" | "pdf";
 type Bridge = {postMessage: (body: unknown) => void};
@@ -24,6 +24,7 @@ const article = reader.querySelector("article")!;
 let mode: Mode = "live", stamp = 0, refreshFrame = 0, scanTimer = 0, positionFrame = 0;
 let lastLine = 1, lastIndex = "", renderedDoc: unknown = null;
 let selectionTimer = 0;
+let layout: PDFLayout;
 let anchors: {line:number; top:number}[] = [];
 const showReader = () => mode === "read" || mode === "split" || mode === "pdf";
 
@@ -167,7 +168,6 @@ function reportPosition() {
 }
 view.scrollDOM.addEventListener("scroll", reportPosition, {passive:true});
 reader.addEventListener("scroll", ()=>{if(mode==="read")reportPosition()}, {passive:true});
-const nextFrame = () => new Promise<void>(done => requestAnimationFrame(()=>done()));
 async function drawReader(line:number) {
   const token = ++stamp;
   const doc = view.state.doc;
@@ -175,23 +175,32 @@ async function drawReader(line:number) {
     const html = await renderDocument(doc.toString());
     if (token !== stamp) return;
     article.innerHTML = html;
-    // Pagination can repeat headers, add captions and fit figures to the page.
+    prepareProse(article);
+    // The PDF pass can add captions, split formulas and fit figures.
     // Never reuse that DOM for reading, editing or a second export.
     renderedDoc = mode === "pdf" ? null : doc;
     if (mode === "live") ed.refresh();
   }
   if (mode === "pdf") {
     reader.scrollTop = 0;
-    preparePDF(article);
-    await Promise.all([...article.querySelectorAll("img")].map(img=>img.decode().catch(()=>null)));
+    // Load layout code only for PDF. Wait for the actual glyphs and image
+    // sizes before making any page decisions, even when switching rapidly.
+    const pdf = await import("./pagination");
     if (token !== stamp) return;
-    await nextFrame();
+    if (layout.style === "academic") pdf.prepareAcademic(article);
+    await Promise.all([...article.querySelectorAll("img")].map(img => img.decode().catch(() => null)));
+    if (token !== stamp) return;
+    // Trigger font selection explicitly. Background windows can throttle
+    // animation frames even though WebKit can already lay out the article.
+    void article.offsetHeight;
     await document.fonts.ready;
-    await nextFrame();
-    if (token === stamp) send("printReady",pages(article));
+    if (token === stamp) send("printReady", pdf.pages(article, layout, extractHeadings(doc.toString())));
   } else {
     measure();
     moveReader(line);
+    void import("./readerActions").then(actions => {
+      if (token === stamp) actions.installReaderActions(article);
+    }).catch(failure);
   }
 }
 function go(line:number) {
@@ -200,10 +209,19 @@ function go(line:number) {
   lastLine=line;
   send("position",line);
 }
-function switchMode(to:Mode, paper:boolean) {
-  const line = mode==="pdf" ? lastLine : visibleLine();
+function switchMode(to: Mode, paper: boolean, options: PDFLayout) {
+  const line = mode === "pdf" ? lastLine : visibleLine();
+  if (positionFrame) cancelAnimationFrame(positionFrame);
+  positionFrame = 0;
+  if (to === "pdf") lastLine = line;
   ++stamp;
   mode = to;
+  layout = options;
+  const root = document.documentElement;
+  root.style.setProperty("--paper-width", layout.widthMM + "mm");
+  root.style.setProperty("--paper-height", layout.heightMM + "mm");
+  if (to === "pdf") root.dataset.pdf = layout.style;
+  else delete root.dataset.pdf;
   if ((to === "read" || to === "pdf") && searchPanelOpen(view.state)) closeSearchPanel(view);
   document.documentElement.dataset.mode=to;
   window.scrollTo(0,0);
@@ -217,7 +235,9 @@ function switchMode(to:Mode, paper:boolean) {
   } else view.contentDOM.blur();
   updateTarget();
   scheduleSelection();
-  if (showReader()) void drawReader(line).catch(failure);
+  if (showReader()) void drawReader(line).catch(error => {
+    if (options.request === layout.request) failure(error);
+  });
   else if (article.hasChildNodes()) {
     article.replaceChildren();
     renderedDoc = null;

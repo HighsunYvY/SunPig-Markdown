@@ -1,6 +1,5 @@
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
-@import "./pdf.css";
 
 /* Derived from the Docs hierarchy, scaled for a compact macOS writing surface. */
 :root {
@@ -88,7 +87,7 @@ body { overflow:hidden; margin:0 }
 :is(.sp-tool,.sp-action):disabled {opacity:.42}
 .sp-divider {width:1px;height:16px;flex:none;background:var(--hair);margin-inline:4px}
 @media (prefers-reduced-transparency:reduce) { .sp-glass {background:var(--surface)} }
-.paper { --column: 174mm }
+.paper { --column: var(--paper-width,174mm) }
 #workspace {display:flex;height:100vh}
 #reader,#editor {height:100%;min-width:0;flex:1}
 #reader {display:none;overflow:auto}
@@ -134,7 +133,7 @@ body { overflow:hidden; margin:0 }
 .prose :is(h1,h2,h3,h4,h5,h6),#editor .cm-line:is(.sp-h1,.sp-h2,.sp-h3,.sp-h4,.sp-h5,.sp-h6) {
   color:var(--ink);font-weight:550;line-height:1.48;letter-spacing:-.012em;
 }
-.prose :is(h1,h2,h3,h4,h5,h6) {margin:26px 0 8px;break-after:avoid}
+.prose :is(h1,h2,h3,h4,h5,h6) {text-wrap:pretty;margin:26px 0 8px;break-after:avoid}
 .prose h1,#editor .sp-h1 {font-size:21px;letter-spacing:-.02em}
 .prose h2,#editor .sp-h2 {font-size:17px}
 .prose h3,#editor .sp-h3 {font-size:15.5px}
@@ -145,14 +144,18 @@ body { overflow:hidden; margin:0 }
 .prose strong,.sp-strong {font-weight:600;color:var(--ink)}
 .sp-em {font-style:italic}
 .sp-strike {text-decoration:line-through}
+#editor .cm-line.sp-page-break {
+  color:var(--muted);font:12px/var(--leading) var(--mono);border-top:1px dashed var(--rule);
+}
 .sp-marker {color:var(--marker);font-weight:400}
-.prose a[href],.sp-link {color:var(--link);text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
-.prose a[href]:hover {color:var(--hover)}
+.prose a[href],.sp-link {color:var(--link);font-weight:500;text-decoration:underline;text-decoration-thickness:1px;text-underline-offset:2px}
+:root:not([data-mode=pdf]) .prose a[href]:hover {color:var(--hover)}
 .prose blockquote,#editor .cm-line.sp-quote {border-left:3px solid var(--quote);padding-left:14px}
 .prose blockquote {margin:18px 0}
 .prose :is(ol,ul) {margin:0 0 var(--gap);padding-left:23px}
 .prose li>:is(ol,ul),.prose li p {margin:0}
 .prose li {padding-left:3px}
+.prose li::marker {color:var(--muted)}
 .prose .task-list-item {list-style:none;margin-left:-22px}
 #editor .sp-list {padding-left:18px}
 .sp-list-marker {font-weight:500;display:inline-block;min-width:10px}
@@ -168,7 +171,9 @@ body { overflow:hidden; margin:0 }
 #editor .cm-line.sp-fence {padding-inline:14px}
 .prose hr {border:none;border-top:1px solid var(--hair);margin:25px 0}
 .prose table {width:100%;border-collapse:collapse;margin:18px 0;font-size:13px;line-height:21px;table-layout:fixed}
+.prose table.sp-compact-table {table-layout:auto}
 .prose :is(th,td) {padding:8px 9px;border-bottom:1px solid var(--hair);vertical-align:top;overflow-wrap:anywhere}
+.prose :is(th,td)[style*="text-align:right"] {font-variant-numeric:tabular-nums}
 .prose th {color:var(--ink);font-weight:550;text-align:left;border-color:var(--rule)}
 .prose img,.sp-inline-widget img {max-width:100%;height:auto;border-radius:9px;vertical-align:middle}
 .sp-image {display:inline-block;position:relative;max-width:100%;vertical-align:middle}
@@ -198,7 +203,17 @@ body { overflow:hidden; margin:0 }
 @media (prefers-reduced-motion:reduce) {
   .sp-image-handle,.sp-image-width {transition:none}
 }
+.prose figure {margin:var(--gap) 0}
+.prose figure img {display:block;margin-inline:auto}
+.prose figure > a {display:block;width:fit-content;max-width:100%;margin-inline:auto}
+.prose :is(figcaption,.sp-table-caption) {color:var(--muted);font-size:12.5px;line-height:19px}
+.prose figcaption {margin-top:5pt;text-align:center}
+.prose .sp-table-caption {margin:18px 0 7px}
+.prose .sp-table-caption + table {margin-top:0}
+.prose .math-with-mark {display:inline-block;max-width:100%;text-indent:0}
 .prose .math-block,.sp-block {overflow-x:auto}
+.prose .math-block {margin:var(--gap) 0;padding-block:4pt}
+.prose .math-block .katex-display {margin:0}
 .sp-block {white-space:normal}
 .prose>:first-child,.sp-block>:first-child {margin-top:0}
 .prose>:last-child,.sp-block>:last-child {margin-bottom:0}

@@ -40,6 +40,8 @@ final class Application: NSObject, NSApplicationDelegate {
         file.addItem(withTitle: "保存", action: #selector(NSDocument.save(_:)), keyEquivalent: "s")
         file.addItem(withTitle: "另存为…", action: #selector(NSDocument.saveAs(_:)), keyEquivalent: "S")
         file.addItem(.separator())
+        let styles = WriterWindow.makePDFStyleMenu()
+        file.addItem(withTitle: styles.title, action: nil, keyEquivalent: "").submenu = styles
         file.addItem(withTitle: "导出 PDF…", action: #selector(WriterWindow.exportPDF(_:)), keyEquivalent: "E")
         let edit = menu("编辑")
         for (label, command, key) in [("撤销", "undo", "z"), ("重做", "redo", "Z")] {

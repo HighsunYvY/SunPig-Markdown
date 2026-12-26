@@ -45,6 +45,9 @@ enum EditingMenu {
         menu.addItem(.separator())
         add(menu, "行内公式", "formula", "function")
         add(menu, "独立公式", "displayFormula", "sum")
+        menu.addItem(.separator())
+        add(menu, "PDF 分页符", "pageBreak", "rectangle.split.1x2")
+            .toolTip = "让当前段落、标题或整个区块从新页开始"
     }
 }
 

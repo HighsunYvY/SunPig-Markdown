@@ -7,6 +7,7 @@ import {
   type DecorationSet, type LayerMarker, type ViewUpdate
 } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { prepareTable } from "./prose";
 import { attachTableEditor } from "./table";
 import { defaultHighlightStyle, HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -71,7 +72,11 @@ class FragmentWidget extends WidgetType {
     if (!this.block && first?.tagName === "P") el.append(...Array.from(first.childNodes));
     else el.append(template.content);
     if (!el.hasChildNodes()) el.textContent = this.source;
-    if (this.table) attachTableEditor(view, el, this.source);
+    if (this.table) {
+      const table = el.querySelector("table");
+      if (table) prepareTable(table);
+      attachTableEditor(view, el, this.source);
+    }
     if (this.altEnd !== undefined) addImageHandle(view, el, this.source, this.altEnd);
     el.addEventListener("load", () => view.requestMeasure(), true);
     el.addEventListener("click", event => {
@@ -157,6 +162,11 @@ function decorate(state: EditorState, region: Span, focused: boolean, revision: 
     enter(ref): false | void {
       const {from, to, name} = ref;
       if (from === to) return false;
+      if (name === "CommentBlock" && ref.node.parent?.name === "Document" &&
+          state.sliceDoc(from, to).trim() === "<!-- pagebreak -->") {
+        lineStyle(doc.lineAt(from).from, "sp-page-break");
+        return false;
+      }
       const heading = /^(ATX|Setext)Heading([1-6])$/.exec(name);
       if (heading) {
         lineStyle(doc.lineAt(from).from, "sp-h" + heading[2]);

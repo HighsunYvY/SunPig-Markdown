@@ -8,8 +8,8 @@ function label(className: string, text: string) {
 }
 
 function headings(article: HTMLElement) {
-  const title = article.querySelector(":scope > h1:first-child");
-  if (!title || article.querySelectorAll(":scope > h1").length !== 1) return;
+  const title = article.querySelector(":scope > :not(.pdf-break)");
+  if (!title?.matches("h1") || article.querySelectorAll(":scope > h1").length !== 1) return;
   title.classList.add("pdf-title");
   let next = title.nextElementSibling;
   if (next?.matches("p") && next.firstElementChild?.matches("em:only-child") &&
@@ -44,49 +44,19 @@ function headings(article: HTMLElement) {
   }
 }
 
-const figureLabel = /^(?:图|fig(?:ure)?\.?)\s*\d+(?:[.-]\d+)*(?:[\s:：.、]|$)/i;
-const tableLabel = /^(?:表|table)\s*\d+(?:[.-]\d+)*(?:[\s:：.、]|$)/i;
-
-function illustrate(paragraph: HTMLElement, image: HTMLImageElement) {
-  const figure = document.createElement("figure");
-  const after = paragraph.nextElementSibling;
-  paragraph.replaceWith(figure);
-  figure.append(...paragraph.childNodes);
-  // Ordinary alt text remains alt text. Only an explicit figure label is
-  // printed. A separate caption can accompany an ordinary description.
-  const caption = document.createElement("figcaption");
-  if (figureLabel.test(image.alt)) {
-    caption.textContent = image.alt;
-  } else if (after?.matches("p") && !after.querySelector("img") && figureLabel.test(after.textContent?.trim() ?? "")) {
-    caption.append(...after.childNodes);
-    after.remove();
-  }
-  if (caption.hasChildNodes()) figure.append(caption);
-}
-
-export function preparePDF(article: HTMLElement) {
+export function prepareAcademic(article: HTMLElement) {
   headings(article);
-  for (const p of article.querySelectorAll<HTMLElement>("p")) {
-    const img = p.querySelector<HTMLImageElement>(":scope > img:only-child, :scope > a:only-child > img:only-child");
-    if (img && !p.textContent?.trim()) illustrate(p, img);
-    else if (p.nextElementSibling?.matches("table") && tableLabel.test(p.textContent?.trim() ?? "")) {
-      p.classList.add("pdf-caption");
-    }
-  }
-  // WebKit can break before Chinese punctuation following a KaTeX inline box.
-  for (const inline of article.querySelectorAll(".math-inline")) {
-    const text = inline.nextSibling;
-    if (text instanceof Text && /^[。，、；：？！）]/.test(text.data)) {
-      inline.classList.add("pdf-with-mark");
-      inline.append(text.data[0]);
-      text.deleteData(0, 1);
-    }
+  const manual = new Set<number>();
+  for (const tag of article.querySelectorAll(".katex-tag")) {
+    const text = tag.textContent?.trim().match(/^\(?(\d+)\)?$/);
+    if (text) manual.add(Number(text[1]));
   }
   let number = 0;
   for (const math of article.querySelectorAll(".math-block")) {
     if (!math.querySelector(".katex-display")) continue;
     if (!math.querySelector(".katex-tag,.eqn-num")) {
-      math.append(label("pdf-equation-number", "(" + ++number + ")"));
+      do { number++; } while (manual.has(number));
+      math.append(label("pdf-equation-number", "(" + number + ")"));
     }
   }
 }

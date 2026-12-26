@@ -67,6 +67,22 @@ md.inline.ruler.before("escape", "math_inline", (state, silent) => {
   return false;
 });
 
+// A single, top-level comment can request a PDF break. Code examples,
+// quoted text and arbitrary HTML remain literal Markdown content.
+md.block.ruler.before("fence", "page_break", (state, start, _end, silent) => {
+  if (state.level || state.sCount[start]! >= 4) return false;
+  const from = state.bMarks[start]! + state.tShift[start]!;
+  if (state.src.charCodeAt(from) !== 60 ||
+      state.src.slice(from, state.eMarks[start]).trimEnd() !== "<!-- pagebreak -->") return false;
+  if (silent) return true;
+  const token = state.push("page_break", "div", 0);
+  token.block = true;
+  token.map = [start, start + 1];
+  state.line = start + 1;
+  return true;
+}, { alt: ["paragraph"] });
+md.renderer.rules.page_break = () => '<div class="pdf-break" hidden></div>\n';
+
 md.block.ruler.before("fence", "math_block", (state, start, end, silent) => {
   if (state.sCount[start]! - state.blkIndent >= 4) return false;
   const line = (n: number) => state.src.slice(state.bMarks[n]! + state.tShift[n]!, state.eMarks[n]);
@@ -232,7 +248,8 @@ md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
   } else {
     html = plain();
   }
-  return html.replace(/^<pre\b/, "<pre" + sourceLine(token)) + "\n";
+  const fence = token.type === "fence" ? " data-fence" : "";
+  return html.replace(/^<pre\b/, "<pre" + fence + sourceLine(token)) + "\n";
 };
 
 md.renderer.rules.task_marker = (tokens, i) =>

@@ -178,13 +178,35 @@ function styleLines(state: EditorState, action: string, prefix: string, skip: Se
   return {changes, selection: selection.map(changes, 1)};
 }
 
+// Insert before a whole top-level block. In a table cell, code fence or
+// list this keeps both the selection and the original syntax intact.
+function pageBreak(view: EditorView, tree: Tree) {
+  const {doc, selection} = view.state;
+  const line = doc.lineAt(selection.main.from);
+  let at = line.from;
+  const node = tree.resolve(at, 1);
+  for (let block = node; block.parent; block = block.parent) at = doc.lineAt(block.from).from;
+  const mark = "<!-- pagebreak -->";
+  if (doc.lineAt(at).text.trim() === mark) return;
+  const before = doc.sliceString(Math.max(0, at - 2), at);
+  const insert = (at && before !== "\n\n" ? "\n" : "") + mark + "\n\n";
+  const changes = view.state.changes({from: at, insert});
+  view.dispatch({changes, selection: selection.map(changes, 1), annotations: isolateHistory.of("full"),
+    scrollIntoView: true, userEvent: "input.format"});
+  view.focus();
+}
+
 // Only remove an empty pair we just inserted, never two stars in existing text.
 const placeholders = new WeakMap<EditorState["doc"], {action: string; pos: number}>();
 export function formatText(view: EditorView, action: string) {
   const {state} = view, detail = inline.get(action), prefix = prefixes.get(action);
-  if (view.compositionStarted || state.readOnly || (!detail && !prefix)) return false;
+  if (view.compositionStarted || state.readOnly || (!detail && !prefix && action !== "pageBreak")) return false;
   const tree = ensureSyntaxTree(state, state.doc.lineAt(state.selection.ranges.at(-1)!.to).to, 80);
   if (!tree) return true;
+  if (action === "pageBreak") {
+    pageBreak(view, tree);
+    return true;
+  }
   const skip = protectedLines(state, tree);
   const last = placeholders.get(state.doc);
   const edit = detail ? state.changeByRange(range => styleSelection(state, range, detail,
