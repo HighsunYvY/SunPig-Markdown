@@ -1,6 +1,5 @@
 <div align="center">
-  <a href="#关于-sunpig"><img src="docs/readme/app-icon.png" width="240" alt="SunPig Markdown 应用图标"></a>
-  <h1>SunPig Markdown</h1>
+  <a href="#关于-sunpig"><img src="docs/readme/sunpig-banner.png" width="100%" alt="SunPig Markdown · 让想法升起。"></a>
   <p>为 Mac 设计的离线 Markdown 编辑器。<br>写报告、绘图，导出两种风格的 PDF。</p>
   <p><a href="#从源码构建"><img src="docs/readme/build.svg" width="182" alt="从源码构建"></a></p>
   <p>
