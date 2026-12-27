@@ -1,5 +1,3 @@
-import type { Plot } from "./model";
-
 type Pair = [number,number];
 const square:Pair[] = [[-1,-1],[1,-1],[1,1],[-1,1]];
 const triangle:Pair[] = [[0,-1],[Math.sqrt(3)/2,.5],[-Math.sqrt(3)/2,.5]];
@@ -39,31 +37,4 @@ export function radius(value:number,max:number) {
   const r=8.5*Math.sqrt(value/max);
   if (r<.5) throw Error("size 数值跨度过大，较小的点无法辨识。请分组绘制或移除大小映射。");
   return r;
-}
-
-// Stable identity across facets even if the second group occurs in reverse
-// order. Changing the paint order never changes the row or keyboard order.
-export function alignScatter(models: Plot[]) {
-  if (models.length<2) return;
-  const id=(m:Plot,s:Plot["series"][number])=>
-    JSON.stringify([s.group,s.group && m.options.y?.length===1 ? null : s.key]);
-  const keys=new Set(models.flatMap(m=>m.series.map(s=>id(m,s))));
-  if (keys.size<=symbols.length) {
-    const order=[...keys];
-    for (const m of models) {
-      for (const s of m.series) s.color=order.indexOf(id(m,s));
-      m.series.sort((a,b)=>a.color!-b.color!);
-    }
-  }
-  const scales=new Map<string,NonNullable<Plot["sizes"]>[]>();
-  for (const m of models) if (m.sizes) {
-    const key=m.options.size!;
-    if (!scales.has(key)) scales.set(key,[]);
-    scales.get(key)!.push(m.sizes);
-  }
-  for (const group of scales.values()) {
-    const min=group.map(g=>g.min).reduce((a,b)=>a.value<=b.value?a:b);
-    const max=group.map(g=>g.max).reduce((a,b)=>a.value>=b.value?a:b);
-    for (const g of group) { g.min=min; g.max=max; }
-  }
 }

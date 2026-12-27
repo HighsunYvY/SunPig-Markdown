@@ -1,5 +1,6 @@
-import { axis, display, formatter, ticks, type Axis } from "./scale";
-import { color, html, label, measureText, pointKey, px, svg, swatch, type Locator } from "./marks";
+import { compute } from "../layoutBridge";
+import { axis, formatter, ticks, type Axis } from "./scale";
+import { color, html, label, measureText, wrapLabels, pointKey, px, svg, swatch, type Locator } from "./marks";
 import { rename, type Plot, type Series } from "./model";
 import { configFor, formatCell } from "./formats";
 import { nearest } from "./nearest";
@@ -17,10 +18,8 @@ function guides(canvas: SVGSVGElement, scale: Axis, names: string[], pos: (v: nu
   });
 }
 
-
 function metric(model: Plot) {
-  const o = model.options;
-  return configFor(o,model.series[0].key ?? "");
+  return configFor(model.options, model.series[0].key);
 }
 
 // On paper a hue can disappear entirely. Use the same dash sequence for
@@ -46,11 +45,11 @@ function printSymbol(model: Plot, i: number) {
 function printKey(model: Plot, i: number) {
   const series = model.series[i];
   const key = svg("svg", {class: "sp-stroke-key", viewBox: "0 0 28 12", "aria-hidden": "true"});
-  key.append(svg("path", {d:"M1 6H27", stroke: color(series.color ?? i), "stroke-linecap":"round",
+  key.append(svg("path", {d:"M1 6H27", stroke: color(series.color), "stroke-linecap":"round",
     "stroke-width": series.line === "faint" ? 1.25 : 2, "stroke-dasharray":linePattern(model, i),
     opacity: series.line === "faint" ? .34 : 1}));
   if (printSymbol(model,i)) {
-    key.append(svg("path", {d:shape((series.color ?? i)%9,14,6,3.3), fill:color(series.color ?? i),
+    key.append(svg("path", {d:shape(series.color%9,14,6,3.3), fill:color(series.color),
       stroke:"var(--surface)", "stroke-width":.6}));
   }
   return key;
@@ -63,12 +62,9 @@ export function legend(model: Plot) {
   if (series.length > 1) series.forEach((s,i) => {
     const item = html("span","sp-legend-item");
     const isLine = o.type === "line" || o.type === "area";
-    const symbol = o.type==="scatter" ? pointKey(s.color ?? i) : swatch(s.color ?? i,isLine);
-    if (isLine) {
-      symbol.classList.remove("dashed");
-      symbol.classList.add(s.line ?? "solid");
-    }
-    item.append(isLine && model.academic ? printKey(model,i) : symbol,html("span","",s.name));
+    const symbol = o.type === "scatter" ? pointKey(s.color)
+      : isLine && model.academic ? printKey(model,i) : swatch(s.color, isLine ? s.line : undefined);
+    item.append(symbol,html("span","",s.name));
     keys.append(item);
   });
   if (o.size && model.sizes) {
@@ -92,18 +88,20 @@ function header(model: Plot, shared: boolean) {
   const unit = metric(model).unit;
   const y = o.yLabel ?? (o.type !== "bar" && o.type !== "interval" ? unit : undefined);
   if (y) top.append(html("span","sp-axis-name",y));
-  const keys = legend(model);
-  if (!shared && keys.childElementCount) top.append(keys);
+  if (!shared) {
+    const keys = legend(model);
+    if (keys.childElementCount) top.append(keys);
+  }
   return top;
 }
 
-function labelText(model: Plot) {
+async function labelText(model: Plot) {
   const o = model.options;
-  const auto = formatter({...o,format:metric(model).format},model.series);
+  const auto = await formatter({...o,format:metric(model).format},model.series);
   return (s: Series, i:number) => {
-    const key = s.key!, config = configFor(o,key);
+    const key = s.key, config = configFor(o,key);
     if (config.unit || config.digits !== undefined || config.format && config.format !== "number")
-      return formatCell(o,key,s.raw[i],model.sheet,s.rows?.[i]).replace(/^-/, "−");
+      return formatCell(o,key,s.raw[i],s.rows[i]).replace(/^-/, "−");
     return auto(s.values[i]!);
   };
 }
@@ -144,41 +142,12 @@ function references(canvas:SVGSVGElement, model:Plot, left:number, right:number,
 
 // Category labels stay whole. If the horizontal axis is crowded, distribute
 // ticks rather than squeezing characters or moving the plotted observations.
-function horizontalTicks(canvas: SVGSVGElement, items: [number, string][], width: number, y: number,
+async function horizontalTicks(canvas: SVGSVGElement, items: [number, string][], width: number, y: number,
                          measure: (s: string) => number) {
-  const positions = items.map(([p, name]) => {
-    const w = measure(name);
-    const x = Math.max(w / 2, Math.min(width - w / 2, p));
-    return {x, name, left: x - w / 2, right: x + w / 2};
+  const plan = await compute<{items:{index:number;x:number}[]}>("chartLabels",{
+    kind:"ticks",left:0,right:width,items:items.map(([x,name])=>({x,width:measure(name)}))
   });
-  if (positions.some(t => t.right > width + 1)) throw Error("横轴标签过长，请使用短名称或条形图。");
-  let last = -Infinity;
-  const end = positions.at(-1);
-  for (const item of positions) {
-    if (item.left < last + 10 || item !== end && item.right > end!.left - 10) continue;
-    canvas.append(label(item.x, y, item.name));
-    last = item.right;
-  }
-}
-
-// Wrap the actual category text inside its own band. Numerical axes can
-// skip ticks, but every column of a categorical plot must be identifiable.
-function wrap(text: string, room: number, measure: (s: string) => number): string[] {
-  if (text.length > 256) throw Error("分类名过长，请用 names 设置简短的显示名称。");
-  if (measure(text) <= room) return [text];
-  const rows: string[] = [];
-  let line = "";
-  for (const char of text) {
-    if (line && measure(line + char) > room) {
-      rows.push(line);
-      line = "";
-    }
-    line += char;
-  }
-  if (line) rows.push(line);
-  if (rows.length > 4 || rows.some(s => measure(s) > room))
-    throw Error("分类名过长，请用 names 缩短显示名称或改用条形图。");
-  return rows;
+  for (const {index,x} of plan.items) canvas.append(label(x,y,items[index][1]));
 }
 
 function barPath(x: number, y: number, length: number, thickness: number, horizontal: boolean) {
@@ -192,44 +161,26 @@ function barPath(x: number, y: number, length: number, thickness: number, horizo
 }
 
 
-function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Axis, names: string[],
-              measure: (s:string)=>number, pdf: boolean): Locator {
+async function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Axis, names: string[],
+              measure: (s:string)=>number, pdf: boolean): Promise<Locator> {
   const {series, options:o} = model;
   const labels = model.labels.map(name=>rename(o,name));
   const dots = o.type === "interval", horizontal = dots || o.type === "bar";
   const n = labels.length, stacked = !!o.stacked, k = stacked ? 1 : series.length;
-  const labelWidth = Math.min(Math.ceil(width*.34),Math.max(...labels.map(measure)));
+  const labelWidth = Math.max(...labels.map(measure));
   const numberWidth = Math.max(...names.map(measure));
   const show = o.values ?? (o.type === "bar" && !stacked);
-  const format = show ? labelText(model) : undefined;
+  const format = show ? await labelText(model) : undefined;
   const valueWidth = show ? Math.max(...series.flatMap(s=>
     s.values.map((v,i)=> v == null ? 0 : measure(format!(s,i)))))+3 : 0;
-  const minBand = Math.max(18,k*Math.max(5,valueWidth),Math.min(48,labelWidth+5));
-  // On the horizontal axis make room for the first and last tick as well
-  // as the outside value. Both have independent alignment on negative data.
-  const pad = Math.max(numberWidth/2, dots ? 7 : 0);
-  const before = Math.max(pad,model.min < 0 && !dots && !stacked ? valueWidth+6 : 0);
-  const after = Math.max(pad,model.max >= 0 || dots ? valueWidth+6 : 0);
-  const required = horizontal ? labelWidth+before+after+115 : numberWidth+17+n*minBand;
-  if (required > width) {
-    if (pdf && required > width*1.14) throw Error("标签超出页宽，请减少分类、改用条形图或关闭 values。");
-    if (!pdf && required > width*1.2) canvas.parentElement!.style.minWidth = Math.ceil(required/1.2)+"px";
-    width=required;
-  }
-  const groups = labels.map(name=>wrap(name,horizontal?labelWidth:(width-numberWidth-17)/n-4,measure));
-  const lines = Math.max(...groups.map(g=>g.length));
-  const extra = horizontal ? (o.markers?.filter(m=>m.label).length ?? 0)*16 : 0;
-  const top = extra + (horizontal ? 4 : show || o.interval ? 24 : 14);
-  const bottom = horizontal ? top+Math.min(704,n*Math.max(lines*15+10,(dots?18:24)+k*18))
-    : top+Math.round(Math.max(152,Math.min(254,width*.36)));
-  const left = horizontal ? labelWidth+14+before : numberWidth+13;
-  const right = width-(horizontal ? after+3 : 4);
-  const pitch = (horizontal ? bottom-top : right-left)/n;
-  const gap = k===1 ? 0 : Math.min(4,pitch/k*.15);
-  const thickness = Math.min(horizontal?23:56,(pitch*.72-(k-1)*gap)/k);
-  if (right-left<70 || thickness<1.2 || horizontal && (lines*15>pitch ||
-      (show || dots || o.interval) && k>1 && thickness+gap<12))
-    throw Error("标签或柱形放不下，请增大窗口、减少分类或关闭 values。");
+  const metrics={width,label:labelWidth,tick:numberWidth,value:valueWidth,minimum:model.min,maximum:model.max,
+    series:k,count:n,markers:o.markers?.filter(m=>m.label).length??0,horizontal,dots,interval:!!o.interval,stacked,show,pdf};
+  const frame=await compute<{width:number;minimum?:number;wrap:number}>("bars",metrics);
+  if (frame.minimum) canvas.parentElement!.style.minWidth=frame.minimum+"px";
+  width=frame.width;
+  const groups=await wrapLabels(labels,frame.wrap,measure);
+  const lines=Math.max(...groups.map(g=>g.length));
+  const {top,bottom,left,right,pitch,gap,thickness}=await compute<Record<string,number>>("bars",{...metrics,lines});
   const middle = (i:number) => (horizontal?top:left) + pitch*(i+.5);
   const pos = (v:number) => horizontal ? left+(right-left)*scale.at(v) : bottom-(bottom-top)*scale.at(v);
   const zero = dots ? left : pos(0);
@@ -252,9 +203,9 @@ function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Axis, na
     series.forEach((s,j)=>{
       const v = s.values[i], bound = s.intervals?.[i];
       const b = stacked ? m : m+(j-(k-1)/2)*(thickness+gap);
-      const ink = color(s.color ?? j);
+      const ink = color(s.color);
       if (v == null) {
-        const mark = formatCell(o,s.key!,s.raw[i],model.sheet,s.rows?.[i]);
+        const mark = formatCell(o,s.key,s.raw[i],s.rows[i]);
         if (mark) canvas.append(horizontal ? label(left,b+4,mark,"start") : label(b,zero-6,mark));
         return;
       }
@@ -300,24 +251,20 @@ function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Axis, na
 
 // Construct a separate closed polygon for every run with known bounds.
 // An omitted event for another series is skipped, an explicit null is a break.
-function envelope(canvas:SVGSVGElement, s:Series, color:string, xs:number[], y:(v:number)=>number, area:boolean) {
+function envelope(canvas:SVGSVGElement, s:Series, color:string, xs:number[], y:(v:number)=>number, area:boolean, bands:number[][]) {
   let d = "", single = "";
-  const upper:string[] = [], lower:string[] = [];
-  const flush = () => {
+  for (const band of bands) {
+    const upper = [], lower = [];
+    for (const i of band) {
+      const bounds = s.intervals?.[i];
+      const high = area ? s.ends?.[i] ?? s.values[i]! : bounds!.high;
+      const low = area ? s.bases?.[i] ?? 0 : bounds!.low;
+      upper.push(px(xs[i])+" "+px(y(high)));
+      lower.push(px(xs[i])+" "+px(y(low)));
+    }
     if (upper.length>1) d+="M"+upper.join("L")+"L"+lower.reverse().join("L")+"Z";
-    else if (upper.length===1 && !area) single+="M"+upper[0]+"L"+lower[0];
-    upper.length=lower.length=0;
-  };
-  s.values.forEach((v,i)=>{
-    if (v===undefined) return;
-    const bounds = s.intervals?.[i];
-    if (v===null || !area && !bounds) return flush();
-    const high=area ? s.ends?.[i] ?? v : bounds!.high;
-    const low=area ? s.bases?.[i] ?? 0 : bounds!.low;
-    upper.push(px(xs[i])+" "+px(y(high)));
-    lower.push(px(xs[i])+" "+px(y(low)));
-  });
-  flush();
+    else single+="M"+upper[0]+"L"+lower[0];
+  }
   if (d) canvas.append(svg("path",{d, fill:color,opacity:area?(s.ends?.length ? .68 : .22):.15,stroke:"none"}));
   if (single) canvas.append(svg("path",{d:single,stroke:color,"stroke-width":1.5}));
 }
@@ -327,28 +274,28 @@ function traceTop(o: Options) {
   return (o.values ? 24 : 12) + stages*16;
 }
 
-function xScale(model:Plot, width:number) {
+async function xScale(model:Plot, width:number) {
   const {xs,options:o}=model;
   return xs && axis(o.xRange?.[0] ?? Math.min(...xs),o.xRange?.[1] ?? Math.max(...xs),
     Math.max(2,Math.floor(width/66)),true,o.xScale==="log");
 }
 
-function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names:string[],
-               measure:(s:string)=>number, peer?: Plot):Locator {
+async function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names:string[],
+               measure:(s:string)=>number, peer?: Plot):Promise<Locator> {
   const {series,labels,xs,options:o} = model;
   const points=o.type==="scatter", area=o.type==="area", n=labels.length;
   // Reserve the same plotting rectangle for adjacent traces. Their x ticks
   // stay aligned even if one has wider value labels or more stage markers.
-  const other = peer ? valueAxis(peer,width).names : [];
-  const pad=o.size || peer?.sizes ? 15 : 8;
-  const left = Math.max(...names.concat(other).map(measure))+5+pad, right=width-pad;
-  if (right-left<72) throw Error("绘图区太窄，请增大窗口或换用较短的刻度单位。");
-  const xAxis = xScale(model,right-left);
-  const phases=phaseLayout(o,xAxis,left,right,measure);
-  const peerPhases=peer?.options.phases && phaseLayout(peer.options,xScale(peer,right-left),left,right,measure);
+  const other = peer ? (await valueAxis(peer,width)).names : [];
+  const {left,right,pad,height}=await compute<Record<string,number>>("frame",{
+    width,tick:Math.max(...names.concat(other).map(measure)),bubble:!!(o.size||peer?.sizes)
+  });
+  const xAxis = await xScale(model,right-left);
+  const phases=await phaseLayout(o,xAxis,left,right,measure);
+  const peerPhases=peer?.options.phases && await phaseLayout(peer.options,await xScale(peer,right-left),left,right,measure);
   const top = Math.max(traceTop(o)+(phases?.height ?? 0),
     peer ? traceTop(peer.options)+(peerPhases?.height ?? 0) : 0, pad);
-  const bottom = top+Math.round(Math.max(154,Math.min(250,width*.35)));
+  const bottom = top+height;
   const y = (v:number)=>bottom-scale.at(v)*(bottom-top);
   const x = (ratio:number)=>left+ratio*(right-left);
   const positions = labels.map((_,i)=>x(xAxis ? xAxis.at(xs![i]) : n===1 ? .5 : i/(n-1)));
@@ -358,26 +305,29 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
   const increasing = positions.every((p,i)=>!i || p>positions[i-1]);
   if (xAxis && (n>12 || points && n>2 || !increasing || o.xScale === "log" || o.xRange || o.xFormat || o.xDigits!==undefined)) {
     const percent=o.xFormat==="percent", pp=o.xFormat==="pp";
-    const formatX=(v:number)=>display(v,percent || pp,o.xDigits).replace(/%$/,pp?" pp":"%");
-    const xt = o.xDigits===undefined ? ticks(xAxis,percent,pp) : xAxis.ticks.map(formatX);
-    if (new Set(xt).size!==xt.length) throw Error("xDigits 会使横轴刻度重复，请增加小数位。");
+    const xt=await ticks(xAxis,percent,pp,o.xDigits);
     const items:[number,string][] = xAxis.ticks.map((v,i)=>[x(xAxis.at(v)),xt[i]]);
     if (!points && increasing && n>1 && !o.xRange) {
-      const endpoint=(i:number)=>o.xFormat || o.xDigits!==undefined ? formatX(xs![i]) : labels[i];
+      const formatX=o.xFormat || o.xDigits!==undefined ? await formatter({format:o.xFormat,digits:o.xDigits},[{values:[xs![0],xs![n-1]]}]):undefined;
+      const endpoint=(i:number)=>formatX ? formatX(xs![i]) : labels[i];
       if (items[0][0]>left+1) items.unshift([left,endpoint(0)]);
       if (items.at(-1)![0]<right-1) items.push([right,endpoint(n-1)]);
     }
-    horizontalTicks(canvas,items,width,bottom+20,measure);
+    await horizontalTicks(canvas,items,width,bottom+20,measure);
   } else {
     const step = Math.max(1,Math.ceil(n/40));
     const items:[number,string][] = [];
     const name = (i:number)=>xs?labels[i]:rename(o,labels[i]);
     for(let i=0;i<n-1;i+=step) items.push([positions[i],name(i)]);
     items.push([positions[n-1],name(n-1)]);
-    horizontalTicks(canvas,items,width,bottom+20,measure);
+    await horizontalTicks(canvas,items,width,bottom+20,measure);
   }
+  type Trace = {runs:number[][];bands:number[][];marks:number[];dots:number[]};
+  const traces = await compute<Trace[]>("traces",{area,scatter:points,series:series.map(s=>({
+    color:s.color, states:Array.from(s.values,(v,i)=>v===undefined ? -1 : v===null ? 0 : s.intervals?.[i] ? 2 : 1)
+  }))});
   if (area || o.interval && !points && o.interval.style !== "bars")
-    series.forEach((s,i)=>envelope(canvas,s,color(s.color ?? i),positions,y,area));
+    series.forEach((s,i)=>envelope(canvas,s,color(s.color),positions,y,area,traces[i].bands));
   references(canvas,model,left,right,top,bottom,y,false,xAxis ? v=>x(xAxis.at(v)) : undefined);
 
   // All points participate. Batch the geometry instead of creating one node
@@ -388,33 +338,25 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
   const markRadius=(i:number)=>model.sizes ? radius(model.sizes.values[i]!,model.sizes.max.value)
     : n>200 ? 2.2 : 4.2;
   layers.forEach(({s,i:j})=>{
-    let d="", dots="", hollow="", previous="", errors="", length=0;
-    const addSymbol = printSymbol(model,j);
-    const interval = Math.max(1,Math.ceil(n/6));
-    const phase = Math.floor(((s.color ?? j)*.382 % 1) * interval);
-    let printMarks = "";
-    const endRun=()=>{
-      if (!points && n>28 && length===1) dots+="M"+previous+"h0";
-      length=0;
-    };
+    const trace = traces[j];
+    const point = (i:number)=>[px(positions[i]),px(y(s.ends?.[i] ?? s.values[i]!))] as const;
+    const d = trace.runs.map(run=>"M"+run.map(i=>point(i).join(" ")).join("L")).join("");
+    let dots = symbols ? "" : trace.dots.map(i=>"M"+point(i).join(" ")+"h0").join("");
+    const printMarks = printSymbol(model,j) ? trace.marks.map(i=>shape(s.color%9,...point(i),3.3)).join("") : "";
+    let hollow="", errors="";
     s.values.forEach((v,i)=>{
-      if (v===undefined) return;
-      if (v===null) return endRun();
-      const p=px(positions[i]),q=px(y(s.ends?.[i] ?? v));
-      previous=p+" "+q;
-      if(addSymbol && i % interval === phase) printMarks+=shape((s.color ?? j)%9,p,q,3.3);
-      if (!points) d+=(length++?"L":"M")+previous;
+      if (v==null) return;
+      const [p,q]=point(i);
       if (symbols) {
-        const path=shape(s.color ?? j,p,q,markRadius(i));
+        const path=shape(s.color,p,q,markRadius(i));
         if (model.sizes?.values[i]===0) hollow+=path;
         else dots+=path;
-      } else if (points || n<=28) dots+="M"+previous+"h0";
+      }
       const bounds=s.intervals?.[i];
       if (bounds && (points || o.interval?.style==="bars"))
         errors+=whisker(y(bounds.low),y(bounds.high),p,Math.min(4,(right-left)/(n*2)),false);
     });
-    endRun();
-    const stroke=color(s.color ?? j),faint=s.line==="faint";
+    const stroke=color(s.color),faint=s.line==="faint";
     const dash = linePattern(model, j);
     if (errors) canvas.append(svg("path",{d:errors,fill:"none",stroke,"stroke-width":1.3,opacity:.85}));
     if (d) canvas.append(svg("path",{d,fill:"none",stroke,"stroke-width":faint?1.15:area?1.6:2.3,
@@ -422,7 +364,7 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
     if (printMarks) front.push(svg("path",{d:printMarks, fill:stroke, stroke:"var(--surface)",
       "stroke-width":.6, class:"sp-print-marks"}));
     if (symbols) {
-      const attrs={class:"sp-points","data-symbol":s.color ?? j,"stroke-linejoin":"round"};
+      const attrs={class:"sp-points","data-symbol":s.color,"stroke-linejoin":"round"};
       if (dots) front.push(svg("path",{...attrs,d:dots,fill:stroke,opacity:.92,
         stroke:"var(--surface)","stroke-width":.65}));
       if (hollow) zeros.push(svg("path",{...attrs,d:hollow,fill:"var(--surface)",stroke,"stroke-width":1.2}));
@@ -431,28 +373,26 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
   });
   canvas.append(...front,...zeros);
   if (o.values) {
-    const format=labelText(model);
-    const occupied:[number,number,number][]=[];
-    series.forEach((s,j)=>s.values.forEach((v,i)=>{
-      if (v==null) return;
-      const text=format(s,i), w=measure(text);
-      if (w>right-left) throw Error("数值过长，请用 digits 指定显示的小数位数。");
-      const cx=Math.min(right-w/2,Math.max(left+w/2,positions[i]));
-      const cy=y(s.intervals?.[i]?.high ?? s.ends?.[i] ?? v)-10;
-      if (occupied.length>100 || occupied.some(([l,r,b])=>Math.abs(cy-b)<16 && cx+w/2+4>l && cx-w/2<r))
-        throw Error("数值标签会重叠，请关闭 values 或减少数据点。");
-      occupied.push([cx-w/2,cx+w/2,cy]);
-      const mark=label(cx,cy,text,"middle","sp-value");
-      mark.style.fill=color(s.color ?? j);
-      canvas.append(mark);
+    const format=await labelText(model);
+    const values = series.flatMap(s=>s.values.flatMap((v,i)=>{
+      if (v==null) return [];
+      const text=format(s,i);
+      return [{text,ink:color(s.color),width:measure(text),x:positions[i],y:y(s.intervals?.[i]?.high ?? s.ends?.[i] ?? v)-10}];
     }));
+    const plan = await compute<{items:{index:number;x:number}[]}>("chartLabels",{kind:"values",left,right,
+      items:values.map(({x,y,width})=>({x,y,width}))});
+    for (const {index,x} of plan.items) {
+      const {text,ink,y} = values[index];
+      const mark=label(x,y,text,"middle","sp-value");
+      mark.style.fill=ink;
+      canvas.append(mark);
+    }
   }
   const locate=nearest(positions,i=>series.flatMap(s=>{
     const v=s.ends?.[i] ?? s.values[i];
     return v==null ? [] : [y(v)];
-  }),points);
+  }),points,model.sizes ? markRadius : undefined);
   return {
-    nearby:points ? i=>locate.nearby(i,model.sizes ? markRadius(i)+9 : 9) : undefined,
     pick(x,py) {
       const margin=points?pad:6;
       if (x<left-margin || x>right+margin || py<top-margin || py>bottom+margin) return -1;
@@ -462,13 +402,13 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
     highlight(i) {
       const g=svg("g",{}),cx=positions[i];
       if (!points) g.append(svg("line",{x1:cx,x2:cx,y1:top,y2:bottom,class:"sp-guide"}));
-      series.forEach((s,j)=>{
+      series.forEach(s=>{
         const v=s.ends?.[i] ?? s.values[i];
         if (v==null) return;
         if (symbols) {
           g.append(svg("circle",{cx,cy:y(v),r:markRadius(i)*1.55+2,fill:"none",
-            stroke:color(s.color ?? j),"stroke-width":1.5}));
-        } else g.append(svg("circle",{cx,cy:y(v),r:4.3,fill:color(s.color ?? j),
+            stroke:color(s.color),"stroke-width":1.5}));
+        } else g.append(svg("circle",{cx,cy:y(v),r:4.3,fill:color(s.color),
           stroke:"var(--surface)","stroke-width":1.6}));
       });
       return g;
@@ -476,26 +416,26 @@ function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis, names
   };
 }
 
-function valueAxis(model: Plot, width: number) {
+async function valueAxis(model: Plot, width: number) {
   const {min,max,options:o}=model;
   const isBar=o.type==="bar" || o.type==="column", horizontal=o.type==="bar" || o.type==="interval";
   const [lo,hi]=o.range ?? ((isBar || o.type==="area") && min===max?[0,1]:[min,max]);
   const count=horizontal?Math.max(2,Math.floor(width/110)):5;
-  const scale=axis(lo,hi,count,!!o.range,o.scale==="log");
+  const scale=await axis(lo,hi,count,!!o.range,o.scale==="log");
   const config=metric(model);
-  const names=ticks(scale,config.format==="percent",config.format==="pp");
+  const names=await ticks(scale,config.format==="percent",config.format==="pp");
   return {isBar,horizontal,scale,config,names};
 }
 
-export function cartesian(figure: HTMLElement, canvas: SVGSVGElement, model:Plot, width:number,
-                          pdf:boolean, shared = false, peer?: Plot) {
+export async function cartesian(figure: HTMLElement, canvas: SVGSVGElement, model:Plot, width:number,
+                          pdf:boolean, shared:boolean, peer?: Plot) {
   const o=model.options;
   const head=header(model,shared);
   if (head.childElementCount) figure.prepend(head);
   const measure = measureText(figure);
-  const {isBar,horizontal,scale,config,names}=valueAxis(model,width);
-  const result=isBar || horizontal ? bars(canvas,model,width,scale,names,measure,pdf)
-    : trace(canvas,model,width,scale,names,measure,peer);
+  const {isBar,horizontal,scale,config,names}=await valueAxis(model,width);
+  const result=isBar || horizontal ? await bars(canvas,model,width,scale,names,measure,pdf)
+    : await trace(canvas,model,width,scale,names,measure,peer);
   const xLabel=o.xLabel ?? (horizontal ? config.unit : undefined);
   if (xLabel) figure.append(html("div","sp-x-name",xLabel));
   return result;

@@ -21,6 +21,23 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private lazy var codexWindow = CodexIntegrationWindow()
 
+    @objc private func showAbout(_ sender: Any?) {
+        // AppKit prefixes digit-leading application versions with "Version".
+        // Use its attributed text area to show just the public release code.
+        let code = Bundle.main.infoDictionary?["SunPigReleaseCode"] as? String ?? ""
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let label = NSAttributedString(string: code, attributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .medium),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: paragraph,
+            .kern: 1
+        ])
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .applicationVersion: "", .version: "", .credits: label
+        ])
+    }
+
     @objc private func showCodexIntegration(_ sender: Any?) {
         codexWindow.present()
     }
@@ -60,7 +77,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return submenu
         }
         let app = menu("SunPig Markdown")
-        app.addItem(withTitle: "关于 SunPig Markdown", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "关于 SunPig Markdown", action: #selector(showAbout(_:)), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "Codex 集成…", action: #selector(showCodexIntegration(_:)), keyEquivalent: "").target = self
         app.addItem(.separator())
@@ -101,13 +118,19 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
         EditingMenu.insert(menu("插入"))
         EditingMenu.format(menu("格式"))
         let view = menu("显示")
-        for (i, mode) in WritingMode.allCases.enumerated() {
-            view.addItem(withTitle: mode.title, action: #selector(WriterWindow.choose(_:)),
-                         keyEquivalent: String(i + 1)).tag = i
-        }
+        WriterWindow.addModeItems(to: view)
         view.addItem(.separator())
-        view.addItem(withTitle:"文件侧边栏",action:#selector(WriterWindow.toggleFolder(_:)),keyEquivalent:"s")
+        view.addItem(withTitle:"导航侧栏",action:#selector(WriterWindow.toggleSidebar(_:)),keyEquivalent:"s")
             .keyEquivalentModifierMask = [.control,.command]
+        view.addItem(withTitle: "右侧预览", action: #selector(WriterWindow.togglePreview(_:)), keyEquivalent: "p")
+            .keyEquivalentModifierMask = [.option, .command]
+        for (title, key, step) in [("放大右栏预览", "+", 1), ("缩小右栏预览", "-", -1), ("恢复右栏预览缩放", "0", 0)] {
+            view.addItem(withTitle: title, action: #selector(WriterWindow.zoomPreview(_:)), keyEquivalent: key).tag = step
+        }
+        let zoomIn = view.addItem(withTitle: "放大右栏预览", action: #selector(WriterWindow.zoomPreview(_:)), keyEquivalent: "=")
+        zoomIn.tag = 1
+        zoomIn.isHidden = true
+        zoomIn.allowsKeyEquivalentWhenHidden = true
         view.addItem(withTitle: "章节索引", action: #selector(WriterWindow.showOutline(_:)), keyEquivalent: "O")
         view.addItem(withTitle: "返回上一处", action: #selector(WriterWindow.goBack(_:)), keyEquivalent: "[")
         view.addItem(withTitle: "字数统计", action: #selector(WriterWindow.showStatistics(_:)), keyEquivalent: "I")

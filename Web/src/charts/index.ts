@@ -1,15 +1,14 @@
+import { compute } from "../layoutBridge";
 import { parseOptions, type Options, type Sheet } from "./data";
 import { resolve, type Result } from "./source";
 import { plot, type Plot } from "./model";
 import { configFor } from "./formats";
-import { axis } from "./scale";
 import type { ChartSources } from "./bridge";
 import { cartesian, legend } from "./cartesian";
 import { parts } from "./parts";
 import { html, inspection, svg } from "./marks";
-import { prepareTable } from "../prose";
-import { researchTable } from "./researchTable";
-import { alignScatter } from "./symbols";
+import { copyBlockInfo, prepareTable } from "../prose";
+import { prepareTableData, researchTable } from "./researchTable";
 import "./style.css";
 import "./researchTable.css";
 
@@ -18,66 +17,58 @@ type Extension = typeof import("./extensions").extension;
 const extras = new Set(["heatmap","confusion","histogram","box","paired","timeline"]);
 const sector = (p:Panel) => p.o.type==="pie" || p.o.type==="donut";
 
-function drawPanel(container:HTMLElement, p:Panel, width:number, pdf:boolean, shared:boolean, extra?:Extension, peer?:Plot) {
+async function drawPanel(container:HTMLElement, p:Panel, width:number, pdf:boolean, shared:boolean, extra?:Extension, peer?:Plot) {
   const {o,model}=p;
   if (!model) {
     if (!extra) throw Error("扩展图形模块未载入。");
-    extra(container,o,p.sheet,width,pdf);
+    await extra(container,o,p.sheet,width,pdf);
   } else {
     const host=html("div","sp-plot");
     const canvas=svg("svg",{role:"img","aria-label":o.title ?? model.series.map(s=>s.name).join("、")});
     host.append(canvas);
     container.append(host);
-    const locator=sector(p) ? parts(host,canvas,model,width) : cartesian(container,canvas,model,width,pdf,shared,peer);
+    const locator=sector(p) ? await parts(host,canvas,model,width) : await cartesian(container,canvas,model,width,pdf,shared,peer);
     if (!pdf) inspection(host,canvas,model,locator);
   }
   if (o.title) container.prepend(html("div","sp-chart-title",o.title));
   if (o.caption) container.append(html("figcaption","",o.caption));
 }
 
-function shareLegend(o:Options, panels:Panel[]) {
-  if (!o.panels || o.sharedLegend===false) return false;
-  function signature(p:Panel) {
-    return JSON.stringify([p.o.type,p.o.interval?.label,p.o.size,p.o.size && p.o.names?.[p.o.size],
-      p.model?.series.map(s=>[s.name,s.color,p.o.type==="scatter"?null:s.line])]);
+async function alignPanels(options:Options,panels:Panel[]) {
+  if (panels.length<2) return false;
+  type Range = [number,number];
+  type Plan = {shared:boolean;range?:Range;xRange?:Range;colors:number[][];scales:number[][]};
+  const plan = await compute<Plan>("panels",{shared:options.sharedLegend,panels:panels.map(({model:m,o})=>{
+    const scatter = o.type==="scatter";
+    const series = m?.series.map(s=>JSON.stringify([s.name,scatter ? null : s.color,scatter ? null : s.line]));
+    return {type:o.type,x:o.x,y:o.y,xScale:o.xScale,scale:o.scale,xFormat:o.xFormat,stacked:o.stacked,
+      range:!!o.range,xRange:!!o.xRange,min:m?.min,max:m?.max,xs:m?.xs,
+      units:o.y?.map(k=>{const c=configFor(o,k);return [c.unit,c.format];}),
+      legend:JSON.stringify([o.type,o.interval?.label,o.size,o.size && o.names?.[o.size],scatter?series?.sort():series]),
+      identities:scatter ? m?.series.map(s=>JSON.stringify([s.group,s.group && o.y?.length===1 ? null : s.key])) : undefined,
+      size:o.size,minimum:m?.sizes?.min.value,maximum:m?.sizes?.max.value};
+  })});
+  const sizes = panels.map(p=>p.model?.sizes && {...p.model.sizes});
+  for (const [i,a,b] of plan.scales) {
+    const target = panels[i].model!.sizes!;
+    target.min = sizes[a]!.min;
+    target.max = sizes[b]!.max;
   }
-  const first=signature(panels[0]);
-  const ok=panels.every(p=>p.model && !sector(p) && signature(p)===first);
-  if (o.sharedLegend && !ok) throw Error("共享图例需要相同的图形、系列、顺序及线型。可设置 sharedLegend: false。");
-  return ok;
-}
-
-// Compare like-for-like measures on a common scale. A range supplied on
-// the parent or any one child is an explicit author choice and takes priority.
-function alignScales(panels:Panel[]) {
-  if (panels.length < 2 || panels.some(p=>!p.model || sector(p))) return;
-  const models=panels.map(p=>p.model!);
-  const signature=(m:Plot)=>{
-    const o=m.options;
-    return JSON.stringify([o.type,o.y,o.scale,o.stacked,o.y?.map(k=>{
-      const c=configFor(o,k);
-      return [c.unit,c.format];
-    })]);
-  };
-  const first=signature(models[0]);
-  if (models.every(m=>!m.options.range && signature(m)===first)) {
-    const lo=Math.min(...models.map(m=>m.min)), hi=Math.max(...models.map(m=>m.max));
-    if (lo < hi) {
-      const ticks=axis(lo,hi,5,false,models[0].options.scale==="log").ticks;
-      for (const m of models) m.options={...m.options,range:[Math.min(lo,...ticks),Math.max(hi,...ticks)]};
+  panels.forEach(({model:m},i)=>{
+    if (!m) return;
+    if (plan.colors[i]?.length) {
+      m.series.forEach((s,j)=>s.color=plan.colors[i][j]);
+      m.series.sort((a,b)=>a.color-b.color);
     }
-  }
-  const x=models[0].options;
-  if (models.every(m=>!!m.xs && !m.options.xRange && m.options.x===x.x &&
-      m.options.xScale===x.xScale && m.options.xFormat===x.xFormat)) {
-    const lo=Math.min(...models.map(m=>Math.min(...m.xs!))),hi=Math.max(...models.map(m=>Math.max(...m.xs!)));
-    if (lo<hi) for (const m of models) m.options={...m.options,xRange:[lo,hi]};
-  }
+    if (plan.range) m.options = {...m.options,range:plan.range};
+    if (plan.xRange) m.options = {...m.options,xRange:plan.xRange};
+  });
+  return plan.shared;
 }
 
-function draw(figure:HTMLElement, panels:Panel[], o:Options, width:number, pdf:boolean, shared:boolean, extra?:Extension) {
+async function draw(figure:HTMLElement, panels:Panel[], o:Options, width:number, pdf:boolean, shared:boolean, extra?:Extension) {
   figure.replaceChildren();
-  if (!o.panels) drawPanel(figure,panels[0],width,pdf,false,extra);
+  if (!o.panels) await drawPanel(figure,panels[0],width,pdf,false,extra);
   else {
     if (o.title) figure.append(html("div","sp-chart-title",o.title));
     if (shared) {
@@ -94,7 +85,7 @@ function draw(figure:HTMLElement, panels:Panel[], o:Options, width:number, pdf:b
       grid.append(part);
       const peer = panels[i ^ 1];
       const other = paired && trace(panel) && trace(peer) ? peer.model : undefined;
-      drawPanel(part,panel,part.clientWidth,pdf,shared,extra,other);
+      await drawPanel(part,panel,part.clientWidth,pdf,shared,extra,other);
     }
     // Align adjacent plots below any wrapping titles, units and legends.
     if (paired) {
@@ -120,10 +111,10 @@ function problem(el:HTMLElement,error:unknown) {
   }
 }
 
-function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, shared:boolean,
+async function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, shared:boolean,
                extra?:Extension, changed?:()=>void) {
   let last=-1;
-  const resize=()=>{
+  const resize=async ()=>{
     const width=figure.clientWidth;
     if (!width) {
       if (pdf) throw Error("无法测量图表宽度。");
@@ -135,7 +126,7 @@ function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, share
     // changes the plot geometry. Keep the same label and target elements.
     const captions = [...figure.querySelectorAll("figcaption")];
     try {
-      draw(figure,panels,o,width,pdf,shared,extra);
+      await draw(figure,panels,o,width,pdf,shared,extra);
       if (captions.length) figure.querySelectorAll("figcaption").forEach((el,i)=>{
         if (captions[i]) el.replaceWith(captions[i]);
       });
@@ -143,18 +134,25 @@ function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, share
     catch (e) { if (pdf) throw e; problem(figure,e); }
     changed?.();
   };
-  resize();
-  if (pdf) return;
-  let frame=0;
-  const observer=new ResizeObserver(()=>{
-    if (last!==figure.clientWidth && !frame)
-      frame=requestAnimationFrame(()=>{frame=0;resize();});
-  });
+  await resize();
+  if (pdf || !figure.isConnected) return;
+  let frame=0, busy=false, disposed=false;
+  // A width change may arrive while Swift is computing an axis. Serialize
+  // paints so an earlier response cannot append a second SVG or caption.
+  const schedule=()=>{
+    if (disposed || busy || frame || last===figure.clientWidth || !figure.clientWidth) return;
+    frame=requestAnimationFrame(async ()=>{
+      frame=0;
+      busy=true;
+      try { await resize(); } finally { busy=false; schedule(); }
+    });
+  };
+  const observer=new ResizeObserver(schedule);
   observer.observe(figure);
-  figure.addEventListener("dispose",()=>{observer.disconnect();cancelAnimationFrame(frame);},{once:true});
+  figure.addEventListener("dispose",()=>{disposed=true;observer.disconnect();cancelAnimationFrame(frame);},{once:true});
 }
 
-function printable(figure:HTMLElement, result:Result, panels:Panel[], shared:boolean, extra?:Extension) {
+async function printable(figure:HTMLElement, result:Result, panels:Panel[], shared:boolean, extra?:Extension) {
   // Give the existing paginator ordinary figure siblings. A tall grid can
   // break between rows and never through a plot, just like separate figures.
   const parts:HTMLElement[]=[];
@@ -163,13 +161,14 @@ function printable(figure:HTMLElement, result:Result, panels:Panel[], shared:boo
   if (panels.length > perRow && panels.length <= perRow * 2) {
     // If both rows fit together keep their single shared key. Taller grids
     // use independent PDF blocks, with context repeated after a page break.
-    paint(figure,panels,result.o,true,shared,extra);
+    await paint(figure,panels,result.o,true,shared,extra);
     if (figure.offsetHeight <= maxHeight) return;
   }
   for (let i=0; i<panels.length; i+=perRow) {
     const group=panels.slice(i,i+perRow);
     const element=i ? html("figure","sp-chart") : figure;
-    if (i) { element.dataset.line=figure.dataset.line; parts.at(-1)!.after(element); }
+    if (panels.length > perRow) element.dataset.chartPart = "true";
+    if (i) { copyBlockInfo(figure, element); parts.at(-1)!.after(element); }
     parts.push(element);
     const o={...result.o};
     if (o.panels) {
@@ -177,12 +176,13 @@ function printable(figure:HTMLElement, result:Result, panels:Panel[], shared:boo
       if (i+perRow<panels.length) delete o.caption;
     }
     try {
-      paint(element,group,o,true,shared,extra);
+      await paint(element,group,o,true,shared,extra);
       if (element.offsetHeight>maxHeight) {
-        const scale = (maxHeight-3)/element.offsetHeight;
-        if (scale < 0.7) throw Error("图表高度超出单页范围，请改为纵向、减少分类或缩短标签。");
+        const {zoom}=await compute<{zoom:number}>("frame",{
+          width:element.clientWidth,height:element.offsetHeight,available:maxHeight
+        });
         element.style.width = element.clientWidth+"px";
-        element.style.zoom = String(scale);
+        element.style.zoom = String(zoom);
         element.style.marginInline = "auto";
       }
     } catch (e) { problem(element,e); }
@@ -194,26 +194,24 @@ export async function mount(slots:HTMLTemplateElement[],pdf:boolean,scope:ChartS
     if (!slot.isConnected || scope.closed) return;
     const line=slot.dataset.line;
     const figure=html("figure","sp-chart");
-    figure.dataset.line=line;
+    copyBlockInfo(slot, figure);
     const live=!!slot.closest("#editor");
     const staticPage=!!slot.closest("[data-static-export]");
     let target:HTMLElement=slot;
     try {
-      const spec=parseOptions(slot.dataset.kind ?? "",slot.content.textContent ?? "");
+      const spec=await parseOptions(slot.dataset.kind ?? "",slot.content.textContent ?? "");
       const result=await resolve(spec,scope);
       if (!slot.isConnected || scope.closed) return;
       const {o,sheet}=result;
       const graph=o.type!=="table" && o.view!=="table";
       const table=!graph || o.view==="both";
-      const panels:Panel[]=graph ? result.panels.map(({o,sheet})=>({
-        o,sheet,model:extras.has(o.type) ? undefined : plot(o,sheet)
-      })) : [];
-      if (pdf && slot.closest("[data-pdf=academic]")) {
+      const panels:Panel[]=graph ? await Promise.all(result.panels.map(async ({o,sheet})=>({
+        o,sheet,model:extras.has(o.type) ? undefined : await plot(o,sheet)
+      }))) : [];
+      if (slot.closest("[data-pdf=academic]")) {
         for (const panel of panels) if (panel.model) panel.model.academic = true;
       }
-      alignScatter(panels.flatMap(p=>p.model && p.o.type==="scatter" ? [p.model] : []));
-      alignScales(panels);
-      const shared=graph && shareLegend(o,panels);
+      const shared = graph && await alignPanels(o,panels);
       const [extra,controls]=await Promise.all([
         panels.some(p=>!p.model) ? import("./extensions").then(m=>m.extension) : undefined,
         !pdf && !live && !staticPage ? import("./controls") : undefined
@@ -221,24 +219,26 @@ export async function mount(slots:HTMLTemplateElement[],pdf:boolean,scope:ChartS
       if (!slot.isConnected || scope.closed) return;
       const options=graph ? {...o,title:undefined,caption:undefined} : o;
       // PDF tables must be direct article children for repeated headers.
+      if (table || controls) await prepareTableData(options,sheet);
+      if (!slot.isConnected || scope.closed) return;
       if (controls) {
         const container=html("section","sp-result");
         if (graph) container.append(figure);
         slot.replaceWith(container);
         target=container;
-        if (graph) paint(figure,panels,o,false,shared,extra);
+        if (graph) await paint(figure,panels,o,false,shared,extra);
         controls.attach(container,result,options,graph?figure:undefined,table,line ?? "1");
       } else {
         const data=table ? researchTable(options,sheet) : undefined;
         if (data) {
-          data.dataset.line=line;
-          if (live) prepareTable(data);
+          copyBlockInfo(slot, data);
+          if (live) await prepareTable(data);
         }
         slot.replaceWith(...(graph?[figure]:[]),...(data?[data]:[]));
         target=figure;
-        if (graph && pdf) printable(figure,result,panels,shared,extra);
-        else if(graph && staticPage) paint(figure,panels,o,true,shared,extra);
-        else if (graph) paint(figure,panels,o,false,shared,extra,changed);
+        if (graph && pdf) await printable(figure,result,panels,shared,extra);
+        else if(graph && staticPage) await paint(figure,panels,o,true,shared,extra);
+        else if (graph) await paint(figure,panels,o,false,shared,extra,changed);
       }
     } catch (e) {
       if (scope.closed || !target.isConnected) return;

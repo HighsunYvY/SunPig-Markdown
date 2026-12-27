@@ -1,25 +1,36 @@
-import { ReaderPreview, splitDivider } from "./preview";
-import { completions, writingCommand, local } from "./writingTools";
+import { compute, resetLayout } from "./layoutBridge";
+import { PreviewEdit } from "./previewEdit";
+import { preceding, ReaderPreview, splitDivider } from "./preview";
+import { completions, installFolds, writingCommand, local } from "./writingTools";
 import { createEditor } from "./editor";
 import { imageInput } from "./imageInput";
-import { renderBlock, renderDocument, extractHeadings, warmCode, writingStats, plainStats } from "./render";
+import type { Attachment } from "./attachments";
+import { renderBlock, renderDocument, layoutBlocks, installGrammar, writingStats, plainStats } from "./render";
 import { insertTable } from "./table";
 import { disposeCharts, resetCharts, chartSources } from "./charts/bridge";
-import { insertChart } from "./charts/insert";
-import { insertFormula, formulaPreview } from "./formula";
-import { formatting, formatText } from "./format";
+import { formulaPreview } from "./formula";
+import { formatting, formatText, layoutCommand, writeSelection, trackEdit, waitForEdits } from "./format";
 import { documentSearch, showSearch, stepSearch } from "./search";
 import { EditorView } from "@codemirror/view";
+import { EditorState } from "@codemirror/state";
 import { undo, redo } from "@codemirror/commands";
 import { closeSearchPanel, searchPanelOpen } from "@codemirror/search";
-import {screenLayout,styleArticle,type PDFLayout} from "./layout";
+import { screenLayout, styleArticle, type PDFLayout } from "./layout";
+import "./pdf.css";
 
-type Mode = "live" | "source" | "split" | "read" | "pdf";
+export type Mode = "live" | "source" | "split" | "read" | "pdf";
 type Bridge = {postMessage: (body: unknown) => void};
 const bridge = (window as any).webkit?.messageHandlers?.documentBridge as Bridge | undefined;
 const send = (kind: string, payload?: unknown) => bridge?.postMessage({kind, payload: payload ?? null});
 const failure = (e: unknown) => send("failure", String(e));
-window.addEventListener("error", ev => { if (ev.message) failure(ev.message); });
+window.addEventListener("error", ev => {
+  // WebKit defers pending resize notifications to the next frame. It emits a
+  // window event without an exception. Real script and export errors still
+  // reach the document, and the browser keeps the diagnostic in its console.
+  if (!ev.error && document.documentElement.dataset.mode === "pdf" &&
+      ev.message === "ResizeObserver loop completed with undelivered notifications.") return;
+  if (ev.message) failure(ev.message);
+});
 window.addEventListener("unhandledrejection", ev => failure(ev.reason));
 const parent = document.getElementById("editor")!;
 const reader = document.getElementById("reader")!;
@@ -43,8 +54,9 @@ article.addEventListener("error",event=>{
   const after=img.closest("a") || img;
   after.after(button);
 },true);
-let mode: Mode = "live", stamp = 0, refreshFrame = 0, scanTimer = 0, positionFrame = 0;
-let lastLine = 1, lastIndex = "", renderedDoc: unknown = null;
+let mode: Mode = "live", stamp = 0, scanTimer = 0, positionFrame = 0;
+let lastLine = 1, lastIndex = "";
+let renderedDoc: EditorView["state"]["doc"] | null = null;
 let selectionTimer = 0;
 let layout: PDFLayout;
 let guardBand: ReturnType<typeof import("./print").captureGuard> | undefined;
@@ -53,64 +65,83 @@ function prepareCapture(request: number, top: number, bottom: number) {
 }
 let proof:import("./proof").Proof|undefined;
 let proofRevision=0,proofTimer=0;
-const facing=()=>mode==="split" && !!layout?.facing;
-const hints=()=>!!layout?.hints && document.body.classList.contains("paper") &&
-  (mode==="live"||mode==="source"||mode==="split");
+const preview = new ReaderPreview();
+let anchors: {line: number; top: number}[] = [];
+let owner: "editor" | "reader" = "editor";
+let previewZoom = 1;
+let zoomTop: number | undefined;
+let flowPinch: { id: number; x: number; y: number } | undefined;
+const interactiveReader = () => mode === "read" || mode === "split";
+const showReader = () => interactiveReader() || mode === "pdf";
+const showEditor = () => mode !== "read" && mode !== "pdf";
+const readerLeads = () => mode === "split" && owner === "reader";
+const facing = () => mode === "split" && !!layout?.facing;
+const hints = () => !!layout?.hints && showEditor() && document.body.classList.contains("paper");
+
+function clearArticle() {
+  if (!article.hasChildNodes()) return;
+  disposeCharts(article);
+  article.replaceChildren();
+  preview.reset();
+  renderedDoc = null;
+  anchors = [];
+}
 function stopProof() {
   ++proofRevision;
   clearTimeout(proofTimer);
-  proof?.dispose();proof=undefined;
+  proofTimer = 0;
+  proof?.dispose();
+  proof = undefined;
   reader.classList.remove("sp-facing");
 }
-function scheduleProof(delay=0) {
-  const side=facing();
-  if(!side && !hints()){ if(proof || proofTimer)stopProof();return; }
-  if(proof && !proof.mode(side))stopProof();
-  reader.classList.toggle("sp-facing",side);
-  if(side && article.hasChildNodes()) {
-    disposeCharts(article);article.replaceChildren();renderedDoc=null;preview.reset();anchors=[];
-  }
-  const rev=++proofRevision;
+// Cancel the pending timer/import as well as any measurement in progress.
+function invalidateProof() {
   proof?.invalidate();
   clearTimeout(proofTimer);
-  proofTimer=window.setTimeout(async ()=>{
-    if(rev!==proofRevision)return;
-    if(view.compositionStarted){scheduleProof(300);return;}
-    try {
-      const {Proof}=await import("./proof");
-      if(rev!==proofRevision)return;
-      const line=side && owner==="reader" && proof ? proof.line() : ed.firstLine();
-      proof??=new Proof(view,reader,go);
-      await proof.update(layout,hints(),side,line);
-    }catch(error){ if(rev===proofRevision)failure(error); }
-  },delay);
+  return ++proofRevision;
 }
-let anchors: {line:number; top:number}[] = [];
-const showReader = () => mode === "read" || mode === "split" || mode === "pdf";
-
-function fragment(source: string) {
-  if (/^(?:\x60{3,}|~{3,})/.test(source)) {
-    warmCode(source).then(changed => {
-      if (changed && !refreshFrame) refreshFrame = requestAnimationFrame(() => {
-        refreshFrame = 0;
-        ed.refresh();
-      });
-    });
+function scheduleProof(delay = 0) {
+  const side = facing();
+  if (!side && !hints()) {
+    if (proof || proofTimer) stopProof();
+    return;
   }
-  return renderBlock(source);
+  if (proof && !proof.mode(side)) stopProof();
+  reader.classList.toggle("sp-facing", side);
+  if (side) clearArticle();
+  const rev = invalidateProof();
+  proofTimer = window.setTimeout(async () => {
+    if (rev !== proofRevision) return;
+    if (view.compositionStarted) return scheduleProof(300);
+    try {
+      const {Proof} = await import("./proof");
+      if (rev !== proofRevision) return;
+      proof ??= new Proof(view, reader);
+      if (side) proof.setZoom(previewZoom);
+      await proof.update(layout, hints(), side, visibleLine);
+    } catch (error) {
+      if (rev === proofRevision) failure(error);
+    }
+  }, delay);
 }
-const preview = new ReaderPreview();
+
+await installGrammar();
 const ed = createEditor(parent, "", changes => {
+  if (!editing.changing) {
+    editing.finish();
+    owner="editor";
+  }
+  zoomTop=undefined;
   send("changes", changes);
   ++stamp;
-  if(proof || proofTimer) {
-    proof?.invalidate();++proofRevision;clearTimeout(proofTimer);
-  }
+  if (proof || proofTimer) invalidateProof();
   clearTimeout(scanTimer);
-  scanTimer = window.setTimeout(indexAndRefresh, 300);
-}, fragment, [
+  // Keep typing bursts together. A visible preview gets the shorter delay.
+  scanTimer = window.setTimeout(indexAndRefresh, mode === "split" ? 80 : 300);
+}, renderBlock, [
   imageInput(failure, active => send("imageImport", active)),
   documentSearch, formatting, formulaPreview, completions,
+  EditorState.transactionFilter.of(tr => tr.docChanged ? editing.includePending(tr) : tr),
   EditorView.updateListener.of(update => {
     if(update.docChanged) for (const t of update.transactions) preview.track(t);
     if (update.selectionSet || update.docChanged) scheduleSelection();
@@ -121,19 +152,33 @@ const ed = createEditor(parent, "", changes => {
   })
 ]);
 const view = ed.view;
-splitDivider(document.querySelector("#workspace")!,()=>view.requestMeasure());
-window.addEventListener("tableEditing", e => send("tableEditing", (e as CustomEvent).detail));
+const editing = new PreviewEdit(view, reader,
+  () => mode === "split" && (facing() ? !!proof?.current : renderedDoc === view.state.doc),
+  go, active => {
+    if (active) owner = "reader";
+    send("previewEditing", active);
+    if (!active) queueMicrotask(updateTarget);
+  }, failure);
+splitDivider(document.querySelector("#workspace")!,fraction=>{
+  send("splitFraction", fraction);
+  if(mode!=="split")return;
+  zoomTop=undefined;
+  view.requestMeasure();
+  reportPosition();
+});
+window.addEventListener("blockEditing", e => send("blockEditing", (e as CustomEvent).detail));
 
 function syncLiveMode(preserveScroll = true) {
-  ed.setLive(mode !== "source" && mode !== "split" && !searchPanelOpen(view.state), preserveScroll);
+  ed.setLive(mode !== "source" && !searchPanelOpen(view.state), preserveScroll);
 }
 
 let auxiliaryFocus = false;
 function outsideEditor() {
+  if (editing.active) return true;
   const selection = document.getSelection();
   return !!document.activeElement?.closest(".sp-search") ||
     mode === "split" && (reader.contains(document.activeElement) ||
-      !!selection?.anchorNode && article.contains(selection.anchorNode) && !view.hasFocus);
+      !!selection?.anchorNode && reader.contains(selection.anchorNode) && !view.hasFocus);
 }
 function updateTarget() {
   const outside = outsideEditor();
@@ -148,28 +193,33 @@ document.addEventListener("contextmenu", event => {
 
 function scheduleSelection() {
   clearTimeout(selectionTimer);
-  selectionTimer = window.setTimeout(() => {
+  const doc = view.state.doc;
+  const report = async (value:ReturnType<typeof plainStats> | null) => {
+    const counts = await value;
+    if (ticket === selectionTimer && doc === view.state.doc) send("selectionStats",counts);
+  };
+  const ticket = selectionTimer = window.setTimeout(() => {
     const selection = document.getSelection();
-    if (showReader() && selection?.rangeCount && article.contains(selection.anchorNode) &&
-        article.contains(selection.focusNode)) {
+    if (showReader() && selection?.rangeCount && reader.contains(selection.anchorNode) &&
+        reader.contains(selection.focusNode)) {
       // Exclude the two alternative representations of each KaTeX formula.
       const range = selection.getRangeAt(0);
       const root = range.commonAncestorContainer;
       const ignore = "pre,.math-inline,.math-block,.image-placeholder,[data-autolink],.sp-chart,.sp-data-table";
-      if (selection.isCollapsed) return send("selectionStats", null);
+      if (selection.isCollapsed) return report(null);
       if ((root instanceof Element ? root : root.parentElement)?.closest(ignore))
-        return send("selectionStats", plainStats(""));
+        return report(plainStats(""));
       const fragment = range.cloneContents();
       fragment.querySelectorAll(ignore + ",img").forEach(el => el.replaceWith(" "));
       fragment.querySelectorAll("p,br,td,th,li,h1,h2,h3,h4,h5,h6").forEach(el => el.after(" "));
-      send("selectionStats", plainStats(fragment.textContent ?? ""));
+      report(plainStats(fragment.textContent ?? ""));
       return;
     }
     const ranges = view.state.selection.ranges.filter(range => !range.empty);
-    if (mode === "read" || mode === "pdf" || !ranges.length) send("selectionStats", null);
+    if (!showEditor() || !ranges.length) report(null);
     else {
       const text = ranges.map(r => view.state.sliceDoc(r.from, r.to)).join("\n");
-      send("selectionStats", writingStats(text, text.length !== view.state.doc.length));
+      report(writingStats(text, text.length !== view.state.doc.length));
     }
   }, 100);
 }
@@ -181,66 +231,115 @@ const appearance = window.matchMedia("(prefers-color-scheme: dark)");
 ed.setDark(appearance.matches);
 appearance.addEventListener("change", event => {
   ed.setDark(event.matches);
-  if(article.querySelector(".sp-diagram") && (mode==="read"||mode==="split")) {
+  if (interactiveReader() && article.querySelector(".sp-diagram")) {
     renderedDoc=null;preview.reset();void drawReader(visibleLine()).catch(failure);
   }
 });
 
-function indexAndRefresh() {
+async function indexAndRefresh() {
   if (view.compositionStarted) {
     scanTimer = window.setTimeout(indexAndRefresh, 150);
     return;
   }
-  const text = view.state.doc.toString();
-  const headings = extractHeadings(text);
-  send("stats", writingStats(text));
+  const doc = view.state.doc;
+  const {headings,stats} = await layoutBlocks(doc.toString());
+  if (doc !== view.state.doc || view.compositionStarted) return;
+  installFolds(view,headings);
+  send("stats", stats);
   const index = JSON.stringify(headings);
   if (lastIndex !== index) {
     lastIndex = index;
     send("index", headings);
   }
-  if(hints()||facing())scheduleProof(230);
-  if (mode === "split" && !facing()) void drawReader(owner==="reader"?lastLine:ed.firstLine()).catch(failure);
+  if(hints()||facing())scheduleProof(facing() ? 60 : 230);
+  if (mode === "split" && !facing()) void drawReader(visibleLine()).catch(failure);
 }
-function measure() {
-  if (!showReader() || mode === "pdf" || facing()) return;
-  const origin = reader.getBoundingClientRect().top - reader.scrollTop + 28;
-  const list:typeof anchors=[];
-  // Keep both axes monotone. Endnotes can be defined before their reference,
-  // and chart controls can toggle hidden tables with duplicate source lines.
+let measurement = 0;
+function measure(restore?: () => void) {
+  if (!interactiveReader() || facing()) return;
+  const id = ++measurement, token = stamp;
+  const origin = article.getBoundingClientRect().top;
+  const scale = reader.getBoundingClientRect().width / reader.offsetWidth || 1;
+  const points: typeof anchors = [];
   for (const el of article.querySelectorAll<HTMLElement>(":scope > [data-line],:scope > :is(ol,ul,blockquote) [data-line],:scope > table tr[data-line]")) {
-    const line=Number(el.dataset.line);
-    if(!line || line<=(list.at(-1)?.line ?? 0) || el.hidden)continue;
-    const top=Math.max(0,el.getBoundingClientRect().top-origin);
-    if(!list.length || top>list.at(-1)!.top)list.push({line,top});
+    const line = Number(el.dataset.line);
+    if (line && !el.hidden) points.push({line, top:(el.getBoundingClientRect().top-origin)/scale});
   }
-  anchors=list;
+  const top = reader.scrollTop;
+  void compute<typeof anchors>("reading", points).then(list => {
+    if (token !== stamp || id !== measurement || facing() || !showReader()) return;
+    anchors = list;
+    if (reader.scrollTop === top) restore?.();
+  }).catch(failure);
 }
-new ResizeObserver(measure).observe(article);
-function previousIndex(value: number, key: "line" | "top") {
-  let lo = 0, hi = anchors.length;
-  while (lo + 1 < hi) {
-    const i = (lo + hi) >> 1;
-    if (anchors[i][key] <= value) lo = i;
-    else hi = i;
+// CodeMirror may apply pending widget heights while reading the first line.
+// Measure after WebKit finishes delivering the current resize notifications.
+let readerFrame=0;
+const readerSize=new ResizeObserver(()=>{
+  if (readerFrame || facing()) return;
+  readerFrame=requestAnimationFrame(()=>{
+    readerFrame=0;
+    if (mode==="split" && !facing() && zoomTop===undefined) reflowReader(ed.firstLine());
+    else measure();
+  });
+});
+function zoomPreview(factor: number, [x, y]: number[], id = 0) {
+  if (mode !== "split" || factor === previewZoom || !Number.isFinite(factor) || factor <= 0) return;
+  editing.finish();
+  const previous = previewZoom;
+  previewZoom = factor;
+  if (facing()) {
+    proof?.setZoom(factor, x, y, id);
+  } else {
+    const panel = reader.getBoundingClientRect();
+    const left = panel.left + (x ?? panel.width / 2);
+    const top = panel.top + (y ?? panel.height / 2);
+    if (!id || flowPinch?.id !== id) {
+      const before = article.getBoundingClientRect();
+      flowPinch = { id, x: (left - before.left) / previous, y: (top - before.top) / previous };
+    }
+    reader.style.setProperty("--preview-zoom", String(factor));
+    const after = article.getBoundingClientRect();
+    reader.scrollLeft = Math.round(reader.scrollLeft + after.left - left + flowPinch.x * factor);
+    reader.scrollTop = Math.round(reader.scrollTop + after.top - top + flowPinch.y * factor);
+    measure();
   }
-  return lo;
+  if (!id && factor === 1) moveReader(lastLine);
+  // A magnification scroll preserves a point in the preview. It must not
+  // scroll CodeMirror or get immediately undone by the resize observer.
+  zoomTop = reader.scrollTop;
 }
+function anchorAt(value: number, key: "line" | "top") {
+  return anchors[Math.max(0, preceding(anchors, a => a[key] <= value))];
+}
+const topAnchor = () => anchorAt(reader.scrollTop + 3, "top");
 function visibleLine() {
-  if (mode === "read" || mode === "pdf") return anchors[previousIndex(reader.scrollTop + 3, "top")]?.line ?? 1;
-  return ed.firstLine();
+  if (showEditor() && !readerLeads()) return ed.firstLine();
+  if (readerLeads() && zoomTop === reader.scrollTop) return lastLine;
+  const line = facing() ? proof?.line() : topAnchor()?.line;
+  return line ?? (mode === "split" ? ed.firstLine() : 1);
 }
-let owner:"editor"|"reader"="editor";
 function moveReader(line:number) {
-  if(facing()){proof?.move(line);return;}
-  reader.scrollTop = line <= 1 ? 0 : anchors[previousIndex(line, "line")]?.top ?? 0;
+  zoomTop = undefined;
+  if (facing()) proof?.move(line);
+  else reader.scrollTop = line <= 1 ? 0 : anchorAt(line, "line")?.top ?? 0;
+}
+function reflowReader(line:number) {
+  // Width changes and late image loads can rewrap content above either pane.
+  const anchor = readerLeads() && topAnchor();
+  const offset = anchor ? reader.scrollTop - anchor.top : 0;
+  measure(() => {
+    if (anchor) reader.scrollTop = (anchorAt(anchor.line, "line")?.top ?? 0) + offset;
+    else moveReader(line);
+  });
 }
 function reportPosition() {
   if (positionFrame || mode === "pdf") return;
   positionFrame = requestAnimationFrame(()=>{
     positionFrame = 0;
-    const reverse=mode==="split" && owner==="reader";
-    const line = reverse ? (facing()?proof?.line():anchors[previousIndex(reader.scrollTop+3,"top")]?.line) ?? 1 : visibleLine();
+    if (editing.active) return;
+    const reverse = readerLeads();
+    const line = visibleLine();
     if (line !== lastLine) {
       lastLine = line;
       send("position", line);
@@ -255,32 +354,31 @@ for(const target of [reader,view.scrollDOM]) {
   for(const kind of ["wheel","pointerdown","touchstart","keydown","beforeinput"])
     target.addEventListener(kind,()=>owner=target===reader?"reader":"editor",{capture:true,passive:true});
 }
-view.scrollDOM.addEventListener("scroll",()=>{if(owner==="editor"||mode!=="split")reportPosition();},{passive:true});
-reader.addEventListener("scroll",()=>{if(mode==="read"||mode==="split" && owner==="reader")reportPosition()}, {passive:true});
+view.scrollDOM.addEventListener("scroll", () => { if (!readerLeads()) reportPosition(); }, {passive:true});
+reader.addEventListener("scroll",()=>{
+  if (zoomTop === reader.scrollTop) return;
+  zoomTop = undefined;
+  if (mode === "read" || readerLeads()) reportPosition();
+}, {passive:true});
 async function drawReader(line:number) {
   if(facing()){scheduleProof();return;}
   const token = ++stamp;
   const doc = view.state.doc;
   if (mode === "pdf" || doc !== renderedDoc) {
-    const html = await renderDocument(doc.toString());
+    const content = await renderDocument(doc.toString());
     if (token !== stamp) return;
     renderedDoc=null;
     if(mode!=="pdf"){
-      const oldTop=anchors[previousIndex(line,"line")]?.top ?? 0;
-      const offset=reader.scrollTop-oldTop;
-      await preview.apply(article,doc,html);
+      await preview.apply(article, doc, content.html, reader.dataset.pdf === "academic" ? layout : undefined);
       if(token!==stamp)return;
       renderedDoc=doc;
-      measure();
-      if (mode==="split" && owner==="reader") {
-        reader.scrollTop=(anchors[previousIndex(line,"line")]?.top ?? 0)+offset;
-      }
+      if (mode==="split" && owner !== "reader") line=ed.firstLine();
     } else {
       reader.scrollTop=0;
       preview.reset();
       const pdf=await import("./print");
       if(token!==stamp)return;
-      const plan=await pdf.renderPrint(article,doc.toString(),layout,()=>token===stamp,html);
+      const plan=await pdf.renderPrint(article,content,layout,()=>token===stamp);
       if(token===stamp && plan) {
         guardBand = pdf.captureGuard(article, plan);
         send("printReady", plan);
@@ -288,38 +386,54 @@ async function drawReader(line:number) {
       return;
     }
   }
-  {
-    measure();
-    if(mode!=="split"||owner!=="reader")moveReader(line);
-    void import("./readerActions").then(actions => {
-      if (token === stamp) actions.installReaderActions(article);
-    }).catch(failure);
-  }
+  reflowReader(line);
+  void import("./readerActions").then(actions => {
+    if (token === stamp) actions.installReaderActions(article);
+  }).catch(failure);
 }
 function go(line:number) {
+  editing.finish();
   owner="editor";
-  if(mode !== "read" && mode !== "pdf") ed.jumpToLine(line);
+  if (showEditor()) ed.jumpToLine(line);
   if(showReader()) moveReader(line);
   lastLine=line;
   send("position",line);
 }
+function styleReader() {
+  reader.style.setProperty("--preview-zoom", String(previewZoom));
+  screenLayout(reader, layout);
+  const academic = mode === "split" && !facing() && layout.style === "academic";
+  if (academic !== (reader.dataset.pdf === "academic")) {
+    if (academic) reader.dataset.pdf = "academic";
+    else delete reader.dataset.pdf;
+    renderedDoc = null;
+  }
+  if (mode !== "pdf") styleArticle(article,layout,mode === "split");
+}
 function updateLayout(paper:boolean,options:PDFLayout) {
+  editing.finish();
   if(mode==="pdf")return;
   const line=visibleLine(),wasFacing=facing();
+  zoomTop=undefined;
   layout=options;
+  if(wasFacing!==facing()){
+    ++stamp;
+    if(owner==="reader" && line!==ed.firstLine())ed.goToLine(line);
+    owner="editor";
+  }
   document.body.classList.toggle("paper",paper);
-  screenLayout(reader,layout);
-  styleArticle(article,layout,false);
+  styleReader();
   view.requestMeasure();
   scheduleProof();
-  if(wasFacing && !facing())void drawReader(line).catch(failure);
-  if(showReader()&&!facing()) {
-    measure();
-    moveReader(line);
-  }
+  if (!showReader() || facing()) return;
+  if (wasFacing || !renderedDoc) void drawReader(line).catch(failure);
+  else reflowReader(line);
 }
-function switchMode(to: Mode, paper: boolean, options: PDFLayout) {
+function switchMode(to: Mode, paper: boolean, options: PDFLayout, zoom = 1) {
+  editing.finish();
   const line = mode === "pdf" ? lastLine : visibleLine();
+  zoomTop=undefined;
+  previewZoom=zoom;
   if (positionFrame) cancelAnimationFrame(positionFrame);
   positionFrame = 0;
   if (to === "pdf") lastLine = line;
@@ -333,15 +447,20 @@ function switchMode(to: Mode, paper: boolean, options: PDFLayout) {
   delete article.dataset.design;
   if (to === "pdf") root.dataset.pdf = layout.style;
   else delete root.dataset.pdf;
-  if ((to === "read" || to === "pdf") && searchPanelOpen(view.state)) closeSearchPanel(view);
-  document.documentElement.dataset.mode=to;
-  screenLayout(reader,layout);
-  if(to!=="pdf")styleArticle(article,layout,false);
+  if (!showEditor() && searchPanelOpen(view.state)) closeSearchPanel(view);
+  root.dataset.mode = to;
+  // Print measures its own sheet after chart hydration. Stop tracking
+  // transient heights while the chart engine is filling the print column.
+  readerSize.disconnect();
+  cancelAnimationFrame(readerFrame);
+  readerFrame=0;
+  if (interactiveReader()) readerSize.observe(article);
+  styleReader();
   window.scrollTo(0,0);
   document.body.classList.toggle("paper",paper);
   syncLiveMode();
   view.requestMeasure();
-  if (to === "live" || to === "source" || to === "split") {
+  if (showEditor()) {
     if (!document.activeElement?.closest(".sp-search")) view.focus();
     if (line <= 1) view.scrollDOM.scrollTop = 0;
     else ed.goToLine(line);
@@ -352,38 +471,39 @@ function switchMode(to: Mode, paper: boolean, options: PDFLayout) {
   if (showReader()) void drawReader(line).catch(error => {
     if (options.request === layout.request) failure(error);
   });
-  else if (article.hasChildNodes()) {
-    disposeCharts(article);
-    article.replaceChildren();
-    preview.reset();
-    renderedDoc = null;
-    anchors=[];
-  }
+  else clearArticle();
+}
+function resetResources() {
+  ++stamp;
+  resetCharts();
+  resetLayout();
+  preview.reset();
+  renderedDoc = null;
 }
 function load(text:string) {
-  stopProof();resetCharts();preview.reset();
-  ++stamp;
+  editing.finish();
+  stopProof();
+  resetResources();
+  owner="editor";anchors=[];
   lastLine=1;
   lastIndex="";
-  renderedDoc=null;
   ed.replace(text);
   syncLiveMode();
   scheduleSelection();
-  if (mode === "live" || mode === "source" || mode === "split") view.focus();
+  if (showEditor()) view.focus();
   clearTimeout(scanTimer);
   indexAndRefresh();
-  if (mode==="read"||mode==="pdf") void drawReader(1).catch(failure);
+  if (!showEditor()) void drawReader(1).catch(failure);
 }
 function refreshResources() {
-  resetCharts();preview.reset();
-  ++stamp;
-  renderedDoc = null;
+  resetResources();
   ed.refresh();
   if(!facing())scheduleProof();
-  if (mode === "read" || mode === "split") void drawReader(visibleLine()).catch(failure);
+  if (interactiveReader()) void drawReader(visibleLine()).catch(failure);
 }
 function command(action:string, path?:string) {
-  if (mode === "read" || mode === "pdf" || document.querySelector("dialog:modal")) return;
+  if (editing.history(action)) return;
+  if (!showEditor() || document.querySelector("dialog:modal")) return;
   switch (action) {
     case "find": case "replace": return showSearch(view, action === "replace");
     case "next": case "previous": return stepSearch(view, action === "previous");
@@ -393,19 +513,19 @@ function command(action:string, path?:string) {
   if (action === "redo") { redo(view); return; }
   if (searchPanelOpen(view.state)) closeSearchPanel(view);
   view.focus();
-  if (["fold","footnote","complete","mermaid","fenced"].includes(action)) {
-    writingCommand(view,action);
+  if (action.startsWith("layout.")) {
+    void trackEdit(view, layoutCommand(view, action)).then(error => { if (error) failure(error); }).catch(failure);
+  } else if (["fold","footnote","complete","mermaid","fenced","formula","displayFormula"].includes(action)) {
+    void trackEdit(view,Promise.resolve(writingCommand(view,action))).catch(failure);
   } else if (action === "chartFreeze") {
     const {doc,selection} = view.state, scope = chartSources();
-    void import("./charts/freeze").then(({freeze}) => {
+    void trackEdit(view, import("./charts/freeze").then(({freeze}) => {
       if (!scope.closed && view.state.doc === doc && view.state.selection.eq(selection)) return freeze(view, scope);
-    }).catch(e => { if (!scope.closed) failure(e); });
+    })).catch(e => { if (!scope.closed) failure(e); });
   } else if (action === "table") insertTable(view);
   else if (action.startsWith("chart.")) {
-    const error = insertChart(view, action.slice(6), path);
-    if (error) failure(error);
-  } else if (action === "formula" || action === "displayFormula") insertFormula(view, action === "displayFormula");
-  else formatText(view, action);
+    void trackEdit(view,writeSelection(view,action,path)).catch(failure);
+  } else formatText(view, action);
 }
 document.addEventListener("click",e=>{
   const link=(e.target as HTMLElement)?.closest("a[href]");
@@ -433,11 +553,13 @@ document.addEventListener("click",e=>{
 });
 window.addEventListener("pagehide", resetCharts);
 window.addEventListener("sunpigEditChart", event => {
-  if (mode !== "read" && mode !== "split") return;
+  if (!interactiveReader()) return;
   const line = Number((event as CustomEvent).detail);
   if (Number.isSafeInteger(line) && line > 0 && line <= view.state.doc.lines) send("editChart", line);
 });
-async function files(kind:string) {
+function files(kind: "manifest"): ReturnType<typeof import("./files").manifest>;
+function files(kind: "offline"): ReturnType<typeof import("./files").offline>;
+async function files(kind: "manifest" | "offline") {
   const doc=view.state.doc;
   const io=await import("./files");
   const result=kind==="offline"?await io.offline(doc.toString(),layout,()=>doc===view.state.doc):
@@ -445,10 +567,19 @@ async function files(kind:string) {
   if(doc!==view.state.doc)throw Error("文稿已更改，请重试。");
   return result;
 }
-async function addLinks(entries:{name:string;path:string}[],x?:number,y?:number) {
+async function addLinks(entries: Attachment[], x?: number, y?: number) {
   const io=await import("./files");
-  if(mode==="pdf"||mode==="read"||view.compositionStarted)return;
-  io.insertLinks(view,entries,x,y);
+  if (!showEditor() || view.compositionStarted) return;
+  await trackEdit(view,io.insertLinks(view,entries,x,y));
 }
-Object.assign(window,{sunpig:{load,prepareCapture,switchMode,go,command,refreshResources,updateLayout,files,addLinks}});
+async function finishEditing() {
+  editing.finish();
+  await waitForEdits(view);
+}
+const sunpig = {
+  load, prepareCapture, switchMode, go, command, refreshResources,
+  updateLayout, zoomPreview, files, addLinks, finishEditing
+};
+export type EditorAPI = typeof sunpig;
+Object.assign(window, {sunpig});
 send("ready");

@@ -50,7 +50,7 @@ export function attach(section:HTMLElement, result:Result, options:Options, figu
     table.dataset.line=section.dataset.line;
     const previous = holder.querySelector("caption");
     if (previous && table.caption) table.caption.replaceWith(previous);
-    prepareTable(table);
+    void prepareTable(table).catch(error=>{ if (table.isConnected) status.textContent=String(error); });
     holder.replaceChildren(table);
     if (multi) {
       const pager=html("div","sp-pages");
@@ -114,8 +114,8 @@ export function attach(section:HTMLElement, result:Result, options:Options, figu
     b.setAttribute("aria-pressed",String(showData));
     icon(b,showData?"graph":"table",showData?"返回图形":"查看数据");
   }).setAttribute("aria-pressed","false");
-  action("copy","复制表格到 WPS",()=>send("tsv",tsv(options,sheet,false)));
-  action("raw","复制原始数据（TSV）",()=>send("tsv",tsv(options,sheet,true)));
+  action("copy","复制表格到 WPS",async()=>send("tsv",await tsv(options,sheet,false)));
+  action("raw","复制原始数据（TSV）",async()=>send("tsv",await tsv(options,sheet,true)));
   if (figure) copyGraphic=action("png","复制图形",async()=>{
     const {picture}=await import("./picture");
     const data=await picture(figure);

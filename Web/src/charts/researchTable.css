@@ -22,7 +22,7 @@
   font-family:var(--bold-serif);font-weight:700;
 }
 [data-pdf=academic] .prose table.sp-data-table caption {
-  text-align:center;font-size:9.8pt;line-height:13pt;padding-bottom:5pt;
+  text-align:center;font:var(--academic-caption);padding-bottom:5pt;
 }
 [data-pdf=academic] .prose table.sp-data-table caption .sp-chart-title {
   font:inherit;font-weight:700;font-family:var(--bold-serif);margin:0;

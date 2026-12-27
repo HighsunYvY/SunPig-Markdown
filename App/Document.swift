@@ -74,7 +74,7 @@ final class MarkdownDocument: NSDocument {
             }
             guard !Task.isCancelled, let url, self.fileURL == url, !self.savingAutomatically,
                   UserDefaults.standard.bool(forKey:"autosaveNamed"), self.isDocumentEdited,
-                  self.session?.tableEditing != true, self.session?.importingImages != true else {return}
+                  self.session?.blockEditing != true, self.session?.importingImages != true else {return}
             // Check exact saved text and encoding so an external writer wins.
             // NSDocument still coordinates the final replacement with the OS.
             let expected = self.mixedLineSource ?? self.encoded(self.lastSaved)
@@ -113,9 +113,9 @@ final class MarkdownDocument: NSDocument {
         })
     }
 
-    @MainActor func showFolder(_ url: URL) {
-        session?.projectRoot = url
-        session?.showFolder = true
+    @MainActor func showProject(_ url: URL, from source: EditorSession) {
+        session?.showProject(url)
+        session?.inheritWorkspace(from: source)
     }
 
     override func makeWindowControllers() {
@@ -153,20 +153,20 @@ final class MarkdownDocument: NSDocument {
     }
 
     override func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
-        if session?.tableEditing == true,
+        if session?.blockEditing == true,
            item.action == #selector(save(_:)) || item.action == #selector(saveAs(_:)) { return false }
         return super.validateUserInterfaceItem(item)
     }
 
     override func save(_ sender: Any?) {
-        guard session?.tableEditing != true else { NSSound.beep(); return }
+        guard session?.blockEditing != true else { NSSound.beep(); return }
         if restoredCopy && fileURL == nil {saveAs(sender);return}
         guard let session, session.importingImages else { super.save(sender); return }
         session.afterImageImport { [weak self] in self?.save(nil) }
     }
 
     override func saveAs(_ sender: Any?) {
-        guard session?.tableEditing != true else { NSSound.beep(); return }
+        guard session?.blockEditing != true else { NSSound.beep(); return }
         guard let session else { super.saveAs(sender); return }
         if session.importingImages {
             session.afterImageImport { [weak self] in self?.saveAs(nil) }
@@ -205,10 +205,10 @@ final class MarkdownDocument: NSDocument {
 
     override func canClose(withDelegate delegate: Any, shouldClose shouldCloseSelector: Selector?,
                            contextInfo: UnsafeMutableRawPointer?) {
-        if let session, session.tableEditing {
+        if let session, session.blockEditing {
             // Close the sheet first. NSDocument requires an immediate negative
             // reply so that cancelling the sheet cannot close the file later.
-            session.call("window.dispatchEvent(new Event('dismissTable'))")
+            session.call("window.dispatchEvent(new Event('dismissBlockEditor'))")
             if let target = delegate as? NSObject, let selector = shouldCloseSelector, target.responds(to: selector),
                let method = target.method(for: selector) {
                 typealias Reply = @convention(c) (AnyObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
@@ -267,6 +267,7 @@ final class MarkdownDocument: NSDocument {
             if oldValue != fileURL {
                 Task { @MainActor [weak self] in
                     guard let self, let session else { return }
+                    session.objectWillChange.send()
                     session.report.store(for: fileURL)
                     session.refreshImageFolder()
                 }

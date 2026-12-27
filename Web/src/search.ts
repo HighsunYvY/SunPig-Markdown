@@ -1,3 +1,5 @@
+import { compute } from "./layoutBridge";
+import { trackEdit } from "./format";
 import { EditorSelection, type Extension } from "@codemirror/state";
 import { EditorView, keymap, runScopeHandlers, type Panel, type ViewUpdate } from "@codemirror/view";
 import {
@@ -39,6 +41,8 @@ function button(label: string, symbol: string, run: () => void, style = "sp-tool
   return b;
 }
 
+type Position = {revision:number;current?:number;previous:number;next:number;reveal:number};
+
 class FindPanel implements Panel {
   readonly top = true;
   readonly dom = document.createElement("div");
@@ -53,9 +57,10 @@ class FindPanel implements Panel {
   private next = button("下一个 ⌘G", "M3 6 8 11 13 6", () => this.move(1));
   private single = button("替换当前匹配项 ↩", "替换", () => this.replace(false), "sp-action");
   private all = button("替换全文中的所有匹配项 ⌘↩", "全部替换", () => this.replace(true), "sp-action primary");
-  private matches: {from: number; to: number}[] = [];
-  private index = 0;
-  private selected = false;
+  private bounds:number[]=[];
+  private revision?:number;
+  private current?:Promise<Position|undefined>;
+  private actions=Promise.resolve();
 
   constructor(private view: EditorView) {
     panels.set(view, this);
@@ -91,7 +96,12 @@ class FindPanel implements Panel {
   }
 
   mount() { this.find.select(); }
-  destroy() { panels.delete(this.view); }
+  destroy() {
+    panels.delete(this.view);
+    this.current=undefined;
+    if (this.bounds.length) void compute("findPosition",{from:0,to:0,bounds:[]}).catch(()=>{});
+    this.bounds=[];
+  }
 
   open(replace: boolean) {
     this.row.hidden = !replace;
@@ -135,80 +145,102 @@ class FindPanel implements Panel {
     this.sensitive.setAttribute("aria-pressed", String(query.caseSensitive));
     this.regex.setAttribute("aria-pressed", String(query.regexp));
     this.find.setAttribute("aria-invalid", String(!!query.search && !query.valid));
-    this.matches = [];
+    this.bounds = [];
+    this.revision = undefined;
     if (query.valid) {
       const cursor = query.getCursor(this.view.state);
       for (let item = cursor.next(); !item.done; item = cursor.next()) {
         // Retain offsets only, never a regular expression's captured text.
         const {from, to} = item.value;
-        this.matches.push({from, to});
+        this.bounds.push(from,to);
       }
     }
-    this.prev.disabled = this.next.disabled = !this.matches.length;
-    this.all.disabled = !this.matches.length || this.view.state.readOnly;
+    this.prev.disabled = this.next.disabled = !this.bounds.length;
+    this.all.disabled = !this.bounds.length || this.view.state.readOnly;
     this.position();
   }
 
   private position() {
-    const {from, to} = this.view.state.selection.main;
-    const total = this.matches.length;
-    let lo = 0, hi = total;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (this.matches[mid].from < from) lo = mid + 1;
-      else hi = mid;
+    const {from,to}=this.view.state.selection.main, {bounds,revision}=this;
+    const total=bounds.length/2;
+    this.single.disabled=true;
+    this.current=undefined;
+    if (!total) {
+      this.count.textContent=!this.find.value ? "" : this.find.getAttribute("aria-invalid")==="true" ? "正则无效" : "无结果";
+      return;
     }
-    this.index = lo;
-    this.selected = this.matches[lo]?.from === from && this.matches[lo].to === to;
-    this.single.disabled = !this.selected || this.view.state.readOnly;
-    this.count.textContent = !this.find.value ? "" : this.find.getAttribute("aria-invalid") === "true"
-      ? "正则无效" : !total ? "无结果" : this.selected ? (lo + 1) + " / " + total : total + " 项";
+    const load=()=>compute<Position>("findPosition",{bounds,from,to});
+    const resolve=revision==null ? load() :
+      compute<Position|null>("findPosition",{revision,from,to}).then(p=>p??load());
+    const pending:Promise<Position|undefined>=resolve.then(p=>{
+      if (pending!==this.current) return;
+      this.revision=p.revision;
+      this.single.disabled=p.current==null || this.view.state.readOnly;
+      this.count.textContent=p.current==null ? total+" 项" : (p.current+1)+" / "+total;
+      return p;
+    }).catch(()=>{ if (this.current===pending) this.count.textContent="查找失败"; return undefined; });
+    this.current=pending;
+  }
+
+  // Serialize repeated Return and Replace presses against the latest selection.
+  // Changing the query, typing in the document or closing the panel cancels them.
+  private perform(action:(p:Position)=>void) {
+    const {bounds}=this;
+    if (!bounds.length) return;
+    this.actions=this.actions.then(async()=>{
+      if (bounds!==this.bounds) return;
+      const request=this.current;
+      const p=await request;
+      if (p && request===this.current && bounds===this.bounds) action(p);
+    });
+    void trackEdit(this.view,this.actions);
   }
 
   move(direction: -1 | 0 | 1) {
-    const total = this.matches.length;
-    if (!total) return;
-    const offset = direction > 0 && !this.selected ? 0 : direction;
-    const {from, to} = this.matches[(this.index + offset + total) % total];
-    const range = EditorSelection.range(from, to);
-    this.view.dispatch({
-      selection: range, effects: EditorView.scrollIntoView(range, {y: "center"}), userEvent: "select.search"
+    this.perform(p=>{
+      const i=2*(direction<0 ? p.previous : direction>0 ? p.next : p.reveal);
+      const range=EditorSelection.range(this.bounds[i],this.bounds[i+1]);
+      this.view.dispatch({selection:range,effects:EditorView.scrollIntoView(range,{y:"center"}),userEvent:"select.search"});
     });
   }
 
-  private replace(all: boolean) {
-    if (all && !this.all.disabled) replaceAll(this.view);
-    else if (!all && !this.single.disabled) replaceNext(this.view);
+  private replace(all:boolean) {
+    this.perform(p=>{
+      if (this.view.state.readOnly) return;
+      if (all) replaceAll(this.view);
+      else if (p.current!=null) replaceNext(this.view);
+    });
   }
 }
 
-function present(view: EditorView, replace: boolean, direction: -1 | 0 | 1) {
+async function present(view: EditorView, replace: boolean, direction: -1 | 0 | 1) {
   const previous = getSearchQuery(view.state);
   const sel = view.state.selection.main;
   // Find Again resumes the saved query, even if the selection has since changed.
   const prefill = direction ? !previous.search : !panels.has(view) || view.hasFocus;
   const selected = prefill && sel.to - sel.from <= 4096 ? view.state.sliceDoc(sel.from, sel.to) : "";
   if (!panels.has(view)) openSearchPanel(view);
-  // Keep literal Markdown backslashes intact. Encode a multiline selection
-  // as an escaped pattern so the single-line field can display every character.
-  const multiline = selected.includes("\n");
-  const query = selected ? new SearchQuery({
-    search: multiline ? selected.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").replace(/\n/g, "\\n") : selected,
-    replace: previous.replace, caseSensitive: previous.caseSensitive, regexp: multiline, literal: !multiline
-  }) : previous;
+  const panel=panels.get(view)!;
+  let query=previous;
+  if (selected) {
+    const {state}=view;
+    const {search,regexp}=await compute<{search:string;regexp:boolean}>("findQuery",selected);
+    if (panel!==panels.get(view) || view.state.doc!==state.doc || !view.state.selection.eq(state.selection) ||
+        !getSearchQuery(view.state).eq(getSearchQuery(state))) return;
+    query=new SearchQuery({search,regexp,literal:!regexp,replace:previous.replace,caseSensitive:previous.caseSensitive});
+  }
   if (!query.eq(getSearchQuery(view.state))) view.dispatch({effects: setSearchQuery.of(query)});
-  const panel = panels.get(view)!;
   panel.open(replace);
   if (query.valid) panel.move(direction);
 }
 
 export function showSearch(view: EditorView, replace: boolean): void {
-  present(view, replace, 0);
+  void trackEdit(view,present(view,replace,0));
 }
 
 export function stepSearch(view: EditorView, backward: boolean): void {
   const panel = panels.get(view), direction = backward ? -1 : 1;
-  if (!panel) present(view, false, direction);
+  if (!panel) void trackEdit(view,present(view,false,direction));
   else if (getSearchQuery(view.state).valid) panel.move(direction);
   else panel.find.focus();
 }

@@ -1,0 +1,142 @@
+:root[data-platform=windows] {
+  --sans:"OpenAI Sans","Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
+  --mono:"Cascadia Mono",Consolas,"Microsoft YaHei UI","Microsoft YaHei",monospace;
+  --win-bar:50px;
+  --win-line:color-mix(in srgb,var(--ink) 9%,transparent);
+  --win-hover:color-mix(in srgb,var(--ink) 7%,transparent);
+  --win-glass:color-mix(in srgb,var(--surface) 78%,#d5d9e154);
+  --win-shadow:0 10px 29px #131d321c,0 2px 6px #131d3209,inset 0 1px 1px #ffffffbd;
+  --win-tint:color-mix(in srgb,var(--surface) 75%,#c6c9d065);
+  --win-rim:inset 0 1px 1px #ffffff99,0 1px 2px #202a3905;
+  scrollbar-color:color-mix(in srgb,var(--muted) 40%,transparent) transparent;
+  scrollbar-width:thin;
+}
+@media screen and (prefers-color-scheme:dark) {
+  :root[data-mode=pdf] :is(#win-titlebar,#win-sidebar,.win-menu,.win-confirm,.win-pane-float,#win-toast) {
+    color-scheme:dark;
+    --ink:#f5f5f5;--text:#e3e3e3;--muted:#aaa;--accent:#8ac2ff;--surface:#1c1c1c;
+    --hair:#ffffff21;--win-line:#ffffff18;--win-hover:#ffffff12;
+  }
+  :root[data-mode=pdf] #win-titlebar {background:var(--surface)}
+  :root[data-mode=pdf] #win-main {background:#1c1c1c}
+  :root[data-platform=windows] {
+    --win-glass:#28282be3;
+    --win-tint:#353537b8;
+    --win-shadow:0 11px 30px #0006,0 1px 5px #0001,inset 0 1px #ffffff0d;
+    --win-rim:inset 0 1px #ffffff0b;
+  }
+}
+#win-main {display:flex;min-width:0;height:calc(100dvh - var(--win-bar))}
+#win-main #workspace {flex:1;min-width:0;margin-right:var(--win-inspector,0px);height:100%}
+:root:not([data-mode=pdf]) #win-main #workspace {position:relative}
+:root:not([data-mode=pdf]) #win-main :is(#reader,.cm-scroller) {overscroll-behavior:none;scrollbar-width:thin}
+:root:not([data-mode=split],[data-mode=pdf]) #win-main :is(.cm-content,#reader .prose) {padding-top:20px}
+#win-titlebar {
+  height:var(--win-bar);display:flex;align-items:center;gap:9px;
+  padding-left:14px;position:relative;z-index:50;
+  font:400 13px/1.4 var(--sans);color:var(--ink);user-select:none;
+}
+#win-titlebar [hidden],#win-titlebar .win-capsule:has(> [hidden]:only-child),
+[data-mode=pdf] .win-style > :last-child {display:none}
+.win-drag {height:100%;min-width:12px;flex:1}
+#win-titlebar button,.win-menu button {
+  display:inline-flex;align-items:center;justify-content:center;gap:5px;
+  color:inherit;font:inherit;white-space:nowrap;cursor:default;
+  background:transparent;border:none;padding:0;height:28px;min-width:33px;
+  border-radius:15px;outline-offset:-1px;
+}
+#win-titlebar svg,.win-menu svg {
+  width:18px;height:18px;flex:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round;fill:none;pointer-events:none;
+}
+#win-titlebar .win-doc-name {
+  min-width:0;max-width:34%;justify-content:start;padding:2px 6px;gap:6px;
+  font:600 15px/1.3 var(--sans);border-radius:8px;
+}
+.win-doc-name span,.win-menu span {overflow:hidden;text-overflow:ellipsis}
+#win-titlebar .win-doc-name svg {width:12px;opacity:0}
+#win-titlebar .win-doc-name:is(:hover,:focus-visible,[aria-expanded=true]) svg {opacity:.7}
+.win-doc-name.is-dirty span::after {content:"";display:inline-block;vertical-align:3px;width:6px;height:6px;margin-left:7px;border-radius:50%;background:var(--muted)}
+.win-capsule {
+  display:flex;align-items:center;flex:none;padding:1px 2px;gap:1px;border-radius:999px;
+  color:color-mix(in srgb,var(--ink) 83%,var(--surface));
+  background:var(--win-tint);border:1px solid var(--win-line);box-shadow:var(--win-rim);
+  backdrop-filter:blur(22px) saturate(145%);
+}
+#win-titlebar .win-capsule:has(> :only-child) {padding-inline:1px}
+#win-titlebar [data-action="@insert"] {min-width:28px}
+#win-titlebar [data-action="@insert"] svg {width:19px;height:19px}
+#win-titlebar [data-action="@mode"],#win-titlebar [data-action="@style"] {padding:0 9px;gap:6px}
+#win-titlebar button:not(.win-doc-name) svg+svg,#win-titlebar [data-action="@style"] svg {width:12px;stroke-width:2.3}
+.win-style {display:flex;gap:8px}
+#win-titlebar .win-style button {font-size:12px;padding-inline:9px;height:27px}
+#win-titlebar button:disabled {opacity:.4}
+#win-titlebar button:enabled:hover,#win-titlebar button[aria-pressed=true] {background:var(--win-hover)}
+#win-titlebar button:enabled:active,#win-titlebar button[aria-expanded=true] {background:color-mix(in srgb,var(--ink) 12%,transparent)}
+#win-titlebar .win-style button[aria-pressed=true] {background:var(--surface);box-shadow:0 1px 4px #0002}
+.win-controls {display:flex;align-self:stretch;margin-left:12px}
+#win-titlebar .win-controls button {height:100%;width:45px;border-radius:0}
+#win-titlebar .win-controls svg {width:16px;height:16px;stroke-width:1.8}
+#win-titlebar .win-controls [data-action=close]:hover {background:#c42b1c;color:white}
+.win-menu,.win-confirm,#win-toast,#win-import {
+  position:fixed;z-index:200;box-shadow:var(--win-shadow);
+  font:400 13.5px/1.5 var(--sans);color:var(--ink);
+  border:1px solid var(--win-line);border-radius:15px;
+  backdrop-filter:blur(27px) saturate(150%);background:var(--win-glass);
+}
+.win-menu {min-width:205px;max-width:min(370px,90vw);padding:6px;max-height:calc(100dvh - var(--win-bar) - 12px);overflow:auto;scrollbar-width:thin;user-select:none}
+.win-menu button {display:flex;justify-content:start;gap:10px;width:100%;padding:0 10px;height:32px;border-radius:9px}
+.win-menu span {text-align:left;flex:1;min-width:0}
+.win-menu svg:empty {visibility:hidden}
+.win-menu button:disabled {color:var(--muted)}
+.win-menu button:enabled:is(:hover,:focus-visible) {background:var(--win-hover);outline:none}
+.win-menu button:enabled:active {background:var(--hair)}
+.win-menu button:focus-visible {box-shadow:inset 0 0 0 1.5px var(--caret)}
+.win-menu hr {height:1px;border:0;background:var(--hair);margin:5px 8px}
+.win-menu kbd {font:400 12px var(--sans);color:var(--muted);padding-left:15px}
+.win-menu button svg:last-child {width:15px;stroke-width:2.4}
+.win-confirm {max-width:min(398px,92vw);padding:22px;overflow-wrap:anywhere}
+.win-confirm::backdrop {background:#10131f22}
+.win-confirm h2 {font-size:16px;line-height:1.45;margin:0}
+.win-confirm p {color:var(--muted);margin:9px 0 19px}
+.win-confirm footer {display:flex;gap:7px;justify-content:flex-end}
+.win-copy-option {display:flex;align-items:center;gap:6px;margin:-6px 0 18px}
+.win-copy-option input {margin:0;accent-color:var(--caret)}
+.win-confirm footer button:first-child:nth-last-child(3) {margin-right:auto}
+.win-confirm footer button.destructive {color:#c44336}
+.win-about {text-align:center;width:280px}
+.win-about img {width:76px;height:76px;margin:2px auto 12px}
+.win-about p {font-variant-numeric:tabular-nums}
+.win-about button {min-width:76px}
+.win-exporting :is(#win-titlebar,#win-main,.win-menu) {pointer-events:none}
+#win-toast {left:50%;transform:translateX(-50%);bottom:46px;max-width:min(600px,88vw);padding:10px 16px;overflow-wrap:anywhere}
+#win-toast button {margin-left:10px}
+#win-import {
+  bottom:16px;left:50%;transform:translateX(-50%);padding:8px 16px;
+  border-radius:999px;pointer-events:none;white-space:nowrap;
+}
+#win-toast:not([hidden]) + #win-import {visibility:hidden}
+@media (prefers-reduced-motion:no-preference) {
+  .win-menu:not([hidden]) {animation:win-show .12s ease-out;transform-origin:top}
+  @keyframes win-show {from{opacity:0;transform:translateY(-2px) scale(.99)}}
+}
+@media (max-width:920px) {
+  #win-titlebar {gap:5px;padding-left:7px}
+  #win-titlebar .win-controls button {width:35px}
+  .win-controls {margin-left:3px}
+  #win-titlebar .win-capsule button {min-width:28px}
+  #win-titlebar [data-action=back] {display:none}
+  .win-style {gap:4px}
+}
+@media (max-width:755px) {
+  #win-titlebar .win-style,#win-titlebar [data-action=layout] {display:none}
+  #win-titlebar .win-doc-name {font-size:14px}
+  #win-titlebar .win-doc-name svg {display:none}
+}
+@media (max-width:620px) {
+  #win-titlebar [data-action=paper],#win-titlebar [data-action=outline] {display:none}
+  #win-titlebar .win-controls button {width:33px}
+}
+@media print {
+  #win-titlebar,#win-toast,#win-import,.win-menu,.win-confirm {display:none!important}
+}

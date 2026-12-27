@@ -86,7 +86,7 @@ struct WebSnapshot: Decodable, Sendable {
 
 extension EditorSession {
     func webResult<T: Decodable>(_ action: String, as type: T.Type) async throws -> T {
-        guard ready, !tableEditing, !importingImages else { throw FileIssue("请先完成当前编辑或文件导入。") }
+        guard ready, !blockEditing, !importingImages else { throw FileIssue("请先完成当前编辑或文件导入。") }
         do {
             let result = try await webView.callAsyncJavaScript(
                 "return await window.sunpig.files(kind)",

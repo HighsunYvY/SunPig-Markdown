@@ -1,5 +1,7 @@
-import type { Plot } from "./model";
-import { rename } from "./model";
+import { compute } from "../layoutBridge";
+import type { Hit } from "./nearest";
+import type { LineStyle } from "./data";
+import { rename, type Plot, type Series } from "./model";
 import { formatCell } from "./formats";
 import { shape } from "./symbols";
 
@@ -24,10 +26,9 @@ export function label(x: number, y: number, text: string, anchor = "middle", cls
   return el;
 }
 
-export function swatch(i: number, line = false) {
-  const mark = html("span", line ? "sp-key line" : "sp-key");
+export function swatch(i: number, line?: LineStyle) {
+  const mark = html("span", line ? "sp-key line " + line : "sp-key");
   mark.style.color = color(i);
-  if (line && i % 2) mark.classList.add("dashed");
   return mark;
 }
 
@@ -44,14 +45,40 @@ export function measureText(el: Element) {
   return (text: string) => Math.ceil(context.measureText(text).width * 1.05) + 2;
 }
 
+export async function wrapLabels(names:string[],room:number,measure:(text:string)=>number) {
+  const lines=names.map(():string[]=>[]);
+  let pending=names.map((text,index)=>({text,index}));
+  for (let row=1;pending.length;row++) {
+    const items=pending.map(({text})=>{
+      const width=measure(text);
+      if (width<=room || text.length>256) return {text,width};
+      let prefix="";
+      return {text,width,prefixes:Array.from(text,c=>measure(prefix+=c))};
+    });
+    const parts=await compute<{line:string;rest?:string}[]>("wrap",{items,room,row});
+    pending=parts.flatMap(({line,rest},i)=>{
+      const {index}=pending[i];
+      lines[index].push(line);
+      return rest ? [{index,text:rest}] : [];
+    });
+  }
+  return lines;
+}
+
 export type Locator = {
-  pick: (x: number, y: number) => number;
+  pick: (x: number, y: number) => number | Promise<Hit>;
   position: (i: number) => [number, number];
   highlight?: (i: number) => SVGElement;
-  nearby?: (i: number) => number[];
 };
 
-export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Plot, locator: Locator) {
+// Extension charts inspect source cells directly. Only nearest-point
+// lookups need the additional numeric values of overlapping observations.
+type InspectionSeries = Pick<Series, "name" | "color" | "rows" | "raw" | "group" | "intervals">
+  & {key?: string; values?: Series["values"]};
+type Inspection = Pick<Plot, "options" | "labels" | "xName" | "xs" | "sizes" | "sheet">
+  & {series: InspectionSeries[]};
+
+export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Inspection, locator: Locator) {
   const {options: o, labels, series} = model;
   const layer = svg("g", {"pointer-events": "none",class:"sp-inspection"});
   const popup = html("div", "sp-chart-tip");
@@ -59,14 +86,14 @@ export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Plot
   popup.setAttribute("role", "status");
   host.append(popup);
   canvas.append(layer);
-  let current = -1, pointer = false;
-  const clear = () => { current = -1; popup.hidden = true; layer.replaceChildren(); };
+  let current = -1, pointer = false, ticket = 0;
+  const clear = () => { ticket++; current = -1; popup.hidden = true; layer.replaceChildren(); };
   const xText = (i:number) => {
-    const raw=labels[i], source=series.find(s=>s.rows?.[i])?.rows?.[i];
-    const text=model.xs && o.x ? formatCell(o,o.x,raw,model.sheet,source) : rename(o,raw);
+    const raw=labels[i], source=series.find(s=>s.rows[i])?.rows[i];
+    const text=model.xs && o.x ? formatCell(o,o.x,raw,source) : rename(o,raw);
     return text===raw ? raw : text + " (" + raw + ")";
   };
-  function show(i: number, mouse = false) {
+  function show(i: number, mouse = false, close:number[] = []) {
     if (i === current && mouse===pointer) return;
     if (i < 0 || i >= labels.length) return clear();
     current = i; pointer=mouse;
@@ -81,30 +108,30 @@ export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Plot
     const details = new Set(o.details);
     if (o.size) details.add(o.size);
     const seen = new Set<string>();
-    series.forEach(({name, raw, key, color, intervals, rows}, s) => {
-      const source = rows?.[i];
+    series.forEach(({name, raw, key, color, group, intervals, rows}) => {
+      const source = rows[i];
       if (raw[i] === undefined && !source &&
-          !(o.type==="line" && o.order!=="input" && series.some(a=>a.group===series[s].group && a.rows?.[i]))) return;
+          !(o.type==="line" && o.order!=="input" && series.some(a=>a.group===group && a.rows[i]))) return;
       const row = html("div", "sp-tip-line");
       const value = raw[i];
-      const formatted = key ? formatCell(o,key,value,model.sheet,source) : value;
+      const formatted = key ? formatCell(o,key,value,source) : value;
       const text = value === undefined ? "未记录" : value === null ? (formatted === "N/A" ? "N/A (null)" : "—") : value === "N/A" ? "N/A" :
         formatted && formatted !== value ? formatted + "  (" + value + ")" : value;
-      row.append(o.type==="scatter" ? pointKey(color ?? s) : swatch(round ? i : color ?? s),
+      row.append(o.type==="scatter" ? pointKey(color) : swatch(round ? i : color),
         html("span", "", name), html("b", "", text));
       popup.append(row);
       const bounds = intervals?.[i];
       if (bounds && o.interval) {
-        const low = formatCell(o,o.interval.low,bounds.labelLow,model.sheet,source);
-        const high = formatCell(o,o.interval.high,bounds.labelHigh,model.sheet,source);
+        const low = formatCell(o,o.interval.low,bounds.labelLow,source);
+        const high = formatCell(o,o.interval.high,bounds.labelHigh,source);
         const original = bounds.labelLow + ", " + bounds.labelHigh;
         const display = low + ", " + high;
         popup.append(html("div","sp-tip-more",(o.interval.label ?? "") + " [" + display + "]" +
           (display !== original ? " ([" + original + "])" : "")));
       }
-      if (source && model.sheet) for (const k of details) {
+      if (source) for (const k of details) {
         const raw = source[model.sheet.keys.indexOf(k)];
-        const shown = formatCell(o,k,raw,model.sheet,source);
+        const shown = formatCell(o,k,raw,source);
         const text = rename(o,k) + "  " + (raw === undefined ? "未记录" : shown) +
           (raw != null && raw !== shown ? " (" + raw + ")" : "");
         if (!seen.has(text)) popup.append(html("div","sp-tip-more",text));
@@ -113,21 +140,20 @@ export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Plot
     });
     // No jitter: retain the exact coordinates, and expose nearby observations
     // which share pixels. Keyboard navigation visits every complete source row.
-    const close=mouse ? locator.nearby?.(i) ?? [] : [];
     for (const j of close.slice(0,2)) {
       const another=html("div","sp-nearby");
       another.append(html("div","sp-tip-x",model.xName+" "+xText(j)));
-      series.forEach((s,k)=>{
-        if (s.values[j]==null) return;
+      series.forEach(s=>{
+        if (!s.key || s.values?.[j]==null) return;
         const line=html("div","sp-tip-line");
-        const shown=formatCell(o,s.key!,s.raw[j],model.sheet,s.rows?.[j]);
-        line.append(pointKey(s.color ?? k),html("span","",s.name),
+        const shown=formatCell(o,s.key,s.raw[j],s.rows[j]);
+        line.append(pointKey(s.color),html("span","",s.name),
           html("b","",shown+(shown===s.raw[j]?"":" ("+s.raw[j]+")")));
         another.append(line);
         const b=s.intervals?.[j];
         if (b && o.interval) {
-          const low=formatCell(o,o.interval.low,b.labelLow,model.sheet,s.rows?.[j]);
-          const high=formatCell(o,o.interval.high,b.labelHigh,model.sheet,s.rows?.[j]);
+          const low=formatCell(o,o.interval.low,b.labelLow,s.rows[j]);
+          const high=formatCell(o,o.interval.high,b.labelHigh,s.rows[j]);
           another.append(html("div","sp-tip-more",(o.interval.label ?? "")+" ["+low+", "+high+"]"));
         }
       });
@@ -146,7 +172,12 @@ export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Plot
     const box = canvas.getBoundingClientRect();
     const x = (e.clientX - box.left) * canvas.viewBox.baseVal.width / box.width;
     const y = (e.clientY - box.top) * canvas.viewBox.baseVal.height / box.height;
-    show(locator.pick(x, y),true);
+    const request = ++ticket;
+    const hit = locator.pick(x,y);
+    if (typeof hit === "number") show(hit,true);
+    else void hit.then(({index,close})=>{
+      if (request === ticket && canvas.isConnected) show(index,true,close);
+    }).catch(()=>{ if (request === ticket) clear(); });
   });
   canvas.addEventListener("pointerleave", clear);
   if (!host.closest("#editor")) {
@@ -156,6 +187,7 @@ export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Plot
     host.setAttribute("aria-description", "按左右方向键查看原始数据，按 Esc 隐藏。");
     host.onblur = clear;
     host.onkeydown = event => {
+      ticket++;
       if (event.key === "Escape") return clear();
       if (event.key === "ArrowRight") show(Math.min(labels.length - 1, current + 1));
       else if (event.key === "ArrowLeft") show(Math.max(0, current - 1));

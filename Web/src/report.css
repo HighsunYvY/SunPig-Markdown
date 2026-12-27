@@ -26,8 +26,6 @@
 .prose figure[data-align=right] > :is(img,a) {margin-inline:auto 0}
 .prose figure[data-align=left] > figcaption {text-align:left}
 .prose figure[data-align=right] > figcaption {text-align:right}
-#editor .cm-line:has(img[data-align=right]) {text-align:right}
-#editor .cm-line:has(img[data-align=center]) {text-align:center}
 .prose .sp-photos {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:center;justify-items:center}
 .prose .sp-photos > * {min-width:0;max-width:100%}
 .prose .sp-photos img {object-fit:contain}
@@ -44,8 +42,10 @@
 .prose figure.sp-diagram {margin:1.4em auto;text-align:center}
 .prose .sp-diagram svg {display:block;max-width:100%;margin:auto}
 .prose .sp-diagram-error {text-align:left;color:var(--muted)}
-.sp-divider-handle {display:none;position:absolute;inset-block:0;left:var(--split,50%);width:9px;transform:translateX(-50%);cursor:col-resize;z-index:5;touch-action:none}
-.sp-divider-handle:where(:hover,:active,:focus-visible)::after {content:"";position:absolute;inset:0 3.5px;background:var(--accent);opacity:.58}
+.sp-divider-handle {display:none;position:absolute;inset-block:0;left:var(--split,50%);width:14px;transform:translateX(-50%);cursor:col-resize;z-index:5;touch-action:none;-webkit-user-select:none;user-select:none}
+.sp-divider-handle::before {content:"";position:absolute;left:5px;top:calc(50% - 15px);width:4px;height:30px;border-radius:4px;background:var(--muted);opacity:.38}
+.sp-divider-handle:where(:hover,:active,:focus-visible)::before {background:var(--accent);opacity:.95}
+.sp-divider-handle:where(:hover,:active,:focus-visible)::after {content:"";position:absolute;inset:0 6px;background:var(--accent);opacity:.58}
 [data-mode=split] #editor {flex:0 0 var(--split,50%)}
 [data-mode=split] .sp-divider-handle {display:block}
 [data-mode=pdf] #reader {container-type:normal}

@@ -104,7 +104,7 @@ private struct LayoutInspector: View {
             }.padding(14)
         }
         .frame(minWidth: 366, minHeight: 386)
-        .disabled(editor.writingRange || editor.tableEditing)
+        .disabled(editor.writingRange || editor.blockEditing)
         .onAppear { presets = LayoutPreset.list() }
         .onChange(of: settings) { old, new in
             if old.style != new.style { linked = false }
@@ -207,7 +207,7 @@ private struct LayoutInspector: View {
         }
         Section("写作辅助") {
             Toggle("在纸张宽度下显示页界", isOn: $settings.hints)
-            Toggle("双栏右侧显示分页预览", isOn: $settings.facing)
+            Toggle("右栏显示分页预览", isOn: $settings.facing)
         }
     }
 

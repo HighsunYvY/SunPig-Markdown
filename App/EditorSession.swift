@@ -4,8 +4,12 @@ import WebKit
 import PDFKit
 import UniformTypeIdentifiers
 
+enum SidebarTab { case files, outline }
+
 enum WritingMode: String, CaseIterable {
     case live, source, split, read, pdf
+    var isEditable: Bool { self != .read && self != .pdf }
+
     var title: String {
         switch self {
         case .live: "即时渲染"
@@ -30,6 +34,8 @@ enum WritingMode: String, CaseIterable {
 @MainActor
 private final class Messages: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     weak var receiver: EditorSession?
+    private let layoutEngine = LayoutEngine()
+
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.scheme == "sunpig",
               let body = message.body as? [String:Any], let kind = body["kind"] as? String else { return }
@@ -38,47 +44,67 @@ private final class Messages: NSObject, WKScriptMessageHandler, WKScriptMessageH
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping @MainActor (Any?, String?) -> Void) {
-        if message.name == "localFiles" {
-            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
-                  let receiver, message.webView === receiver.webView, let info = message.body as? [String:String] else {
+        guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == LocalResources.editorURL.absoluteString,
+              let receiver, message.webView === receiver.webView else {
+            replyHandler(nil, "编辑器请求不可用。")
+            return
+        }
+        switch message.name {
+        case "layoutBridge":
+            guard let payload = message.body as? String else {
+                replyHandler(nil, "分页请求不可用。"); return
+            }
+            // Independent chart and math requests may overlap. Render revisions
+            // discard stale responses without cancelling unrelated requests.
+            Task { [layoutEngine] in
+                do {
+                    let result = try await layoutEngine.solve(payload)
+                    try Task.checkCancellation()
+                    replyHandler(result, nil)
+                } catch let failure as LayoutFailure {
+                    replyHandler(nil, failure.message)
+                } catch is CancellationError {
+                    replyHandler(nil, "分页请求已过期。")
+                } catch PageSolver.Failure.noRoom {
+                    replyHandler(nil, "正文区域过小，请调整纸张、页边距或超高内容。")
+                } catch {
+                    replyHandler(nil, "无法读取分页尺寸，请重新排版。")
+                }
+            }
+        case "localFiles":
+            guard let info = message.body as? [String:String] else {
                 replyHandler(nil, "文件请求不可用。"); return
             }
             Task {
                 do { replyHandler(try await receiver.local(info), nil) }
                 catch { replyHandler(nil, error.localizedDescription) }
             }
-            return
-        }
-        if message.name == "chartBridge" {
-            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
-                  let receiver, message.webView === receiver.webView, receiver.mode == .read || receiver.mode == .split,
+        case "chartBridge":
+            guard receiver.mode == .read || receiver.mode == .split,
                   let request = message.body as? [String:String], let kind = request["kind"],
                   let data = request["data"], receiver.copyChart(kind: kind, data: data) else {
                 replyHandler(nil, "复制失败，请减少选定的数据或图形。")
                 return
             }
             replyHandler(true, nil)
-            return
-        }
-        guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.absoluteString == "sunpig://app/index.html",
-              let receiver, message.webView === receiver.webView, let encoded = message.body as? String,
-              encoded.utf8.count <= 4 * (LocalResources.maxImageBytes / 3) else {
-            replyHandler(nil, "无法接收图片，请检查文件大小。")
-            return
-        }
-        Task {
-            do {
-                let path = try await receiver.importImage(encoded)
-                replyHandler(path, nil)
-            } catch {
-                replyHandler(nil, error.localizedDescription)
+        case "imageBridge":
+            guard let encoded = message.body as? String,
+                  encoded.utf8.count <= 4 * (LocalResources.maxImageBytes / 3) else {
+                replyHandler(nil, "无法接收图片，请检查文件大小。")
+                return
             }
+            Task {
+                do { replyHandler(try await receiver.importImage(encoded), nil) }
+                catch { replyHandler(nil, error.localizedDescription) }
+            }
+        default:
+            replyHandler(nil, "编辑器请求不可用。")
         }
     }
 }
 
 @MainActor
-final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
+final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate, NSGestureRecognizerDelegate {
     weak var document: MarkdownDocument?
     let resources = LocalResources()
     let webView: WritingWebView
@@ -86,18 +112,44 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var currentLine = 1
     @Published var showIndex = false
     @Published var projectRoot: URL?
-    @Published var showFolder = false
+    @Published var sidebarTab: SidebarTab = .outline
+    @Published var outlineFocus = 0
+    @Published var outlineBookmarks = Set<OutlineBookmark>()
+    @Published var sidebarVisible = false {
+        didSet {
+            guard oldValue != sidebarVisible else { return }
+            if sidebarVisible { showIndex = false }
+            toolbarChanged?()
+        }
+    }
+    var inWorkspace: Bool { sidebarVisible && mode == .split }
+    // Screen-only magnification belongs to this window, never to the print layout.
+    private static let previewRange: ClosedRange<CGFloat> = 0.5...4
+    private static let zoomSteps: [CGFloat] = [
+        previewRange.lowerBound, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, previewRange.upperBound
+    ]
+    private var canZoomPreview: Bool { ready && mode == .split && !blockEditing }
+    @Published private(set) var previewZoom: CGFloat = 1
+    private var splitFraction: CGFloat = 0.5
+    private var pinch: (scale: CGFloat, point: CGPoint)?
+    private var pinchID = 0
     @Published var showStats = false
     @Published private(set) var stats: WritingStats?
     @Published private(set) var selectionStats: WritingStats?
-    @Published private(set) var tableEditing = false
+    @Published private(set) var blockEditing = false
+    private(set) var previewEditing = false
     private var auxiliaryFocus = false
-    var canEdit: Bool { ready && !tableEditing && !auxiliaryFocus && mode != .read && mode != .pdf }
+    var canEdit: Bool {
+        ready && !blockEditing && !auxiliaryFocus && mode.isEditable
+            && !(webView.window?.firstResponder is NSTextView)
+    }
     @Published var mode: WritingMode = .live
     @Published var paper = true
     @Published var ready = false
     @Published var errorText: String?
-    private(set) var usesChartPlaceholders = false
+    private var usesChartPlaceholders = false
+
+    var missingPDFPreview: Bool { mode == .pdf && preview == nil }
 
     var errorLine: Int? {
         guard let match = errorText?.firstMatch(of: #/第\s*([1-9][0-9]*)\s*行/#) else { return nil }
@@ -105,7 +157,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     var chartFailure: Bool {
-        mode == .pdf && preview == nil && errorText?.contains("行的图表未能生成") == true
+        missingPDFPreview && errorText?.contains("行的图表未能生成") == true
     }
 
     func inspectError(_ line: Int) {
@@ -141,7 +193,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     private var backStack: [Int] = []
     var toolbarChanged: (() -> Void)?
     var canGoBack: Bool { !backStack.isEmpty }
-    let pasteboard: NSPasteboard
+    private let pasteboard: NSPasteboard
 
     init(document: MarkdownDocument, pasteboard: NSPasteboard = .general) {
         self.document = document
@@ -150,9 +202,9 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         let handler = Messages()
         config.userContentController.add(handler, name: "documentBridge")
-        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "imageBridge")
-        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "chartBridge")
-        config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: "localFiles")
+        for name in ["layoutBridge", "imageBridge", "chartBridge", "localFiles"] {
+            config.userContentController.addScriptMessageHandler(handler, contentWorld: .page, name: name)
+        }
         config.websiteDataStore = .nonPersistent()
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig")
         config.setURLSchemeHandler(resources, forURLScheme: "sunpig-asset")
@@ -164,6 +216,63 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         handler.receiver = self
         webView.navigationDelegate = self
         webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = false
+        let magnifier = NSMagnificationGestureRecognizer(target: self, action: #selector(magnifyPreview(_:)))
+        magnifier.delegate = self
+        webView.addGestureRecognizer(magnifier)
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
+        canZoomPreview
+    }
+
+    // WebKit keeps its own recognizer installed even with whole-page zoom off.
+    func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: NSGestureRecognizer) -> Bool {
+        otherGestureRecognizer is NSMagnificationGestureRecognizer
+    }
+
+    func nextPreviewZoom(_ direction: Int) -> CGFloat? {
+        guard canZoomPreview else { return nil }
+        if direction == 0 { return 1 }
+        if direction > 0 { return Self.zoomSteps.first { $0 > previewZoom } }
+        return Self.zoomSteps.last { $0 < previewZoom }
+    }
+
+    func stepPreviewZoom(_ direction: Int) {
+        if let scale = nextPreviewZoom(direction) { setPreviewZoom(scale) }
+    }
+
+    private func setPreviewZoom(_ value: CGFloat, at point: CGPoint? = nil) {
+        guard canZoomPreview, value.isFinite else { return }
+        let scale = min(Self.previewRange.upperBound, max(Self.previewRange.lowerBound, value))
+        guard scale != previewZoom else { return }
+        previewZoom = scale
+        call("window.sunpig.zoomPreview(scale, point, gesture)", [
+            "scale": scale, "point": point.map { [$0.x, $0.y] } ?? [], "gesture": point == nil ? 0 : pinchID
+        ])
+    }
+
+    @objc private func magnifyPreview(_ gesture: NSMagnificationGestureRecognizer) {
+        let location = gesture.location(in: webView)
+        let point = CGPoint(x: location.x, y: webView.isFlipped ? location.y : webView.bounds.height - location.y)
+        updatePinch(gesture.state, at: point, magnification: gesture.magnification)
+    }
+
+    private func updatePinch(_ state: NSGestureRecognizer.State, at point: CGPoint, magnification: CGFloat) {
+        if state == .began {
+            pinch = nil
+            let left = webView.bounds.width * splitFraction
+            guard canZoomPreview, point.x > left, webView.bounds.contains(point) else { return }
+            pinchID += 1
+            pinch = (previewZoom, CGPoint(x: point.x - left, y: point.y))
+        }
+        guard let start = pinch else { return }
+        if state == .ended || state == .cancelled || state == .failed { pinch = nil }
+        if state == .cancelled { setPreviewZoom(start.scale, at: start.point) }
+        else if state == .began || state == .changed || state == .ended {
+            setPreviewZoom(start.scale * (1 + magnification), at: start.point)
+        }
     }
 
     fileprivate func copyChart(kind: String, data: String) -> Bool {
@@ -184,7 +293,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     fileprivate func importImage(_ encoded: String) async throws -> String {
-        guard let document, ready, mode != .read, mode != .pdf else { throw CocoaError(.userCancelled) }
+        guard let document, ready, mode.isEditable else { throw CocoaError(.userCancelled) }
         let folder = try document.prepareImageFolder()
         resources.documentFolder = folder
         let path = try await Task.detached(priority: .userInitiated) {
@@ -235,12 +344,13 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         printRequest += 1
         errorText = nil
         ready = false
-        tableEditing = false
+        blockEditing = false
+        previewEditing = false
         auxiliaryFocus = false
         stats = nil
         selectionStats = nil
         toolbarChanged?()
-        webView.load(URLRequest(url: URL(string: "sunpig://app/index.html")!))
+        webView.load(URLRequest(url: LocalResources.editorURL))
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
             guard let self, !ready, errorText == nil else { return }
             errorText = "编辑器加载超时。请检查应用资源是否完整。"
@@ -265,25 +375,32 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func command(_ name: String) {
-        guard ready, !tableEditing else { return }
+        guard ready, !blockEditing else { return }
         if EditingMenu.searches.contains(name) {
-            if mode == .read || mode == .pdf { switchTo(.source) }
+            if !mode.isEditable { switchTo(.source) }
         } else if !canEdit { return }
-        if name == "fold" && mode != .split && mode != .source { switchTo(.source) }
+        if name == "fold" && mode != .source { switchTo(.source) }
         if name == "attachments" { chooseAttachments(); return }
         if name == "chartFile" { EditingMenu.chooseChartFile(self); return }
         call("window.sunpig.command(action)", ["action":name])
     }
 
     func setPDFStyle(_ style: PDFStyle) {
-        guard ready, !tableEditing, style != pdfStyle else { return }
+        guard ready, !blockEditing, style != pdfStyle else { return }
         var settings = report
         settings.style = style
         apply(settings)
     }
 
-    func apply(_ settings: ReportSettings, debounce: Bool = false) {
-        guard settings.valid, !tableEditing, !writingRange else { return }
+    func inheritWorkspace(from source: EditorSession) {
+        let next: WritingMode = source.mode.isEditable ? source.mode : .live
+        report.facing = source.report.facing
+        // A newly opened document may still be loading its WebView.
+        if ready { switchTo(next) } else { mode = next }
+    }
+
+    func apply(_ settings: ReportSettings, debounce: Bool = false, openSplit: Bool = false) {
+        guard settings.valid, !blockEditing, !writingRange else { return }
         pendingSettings?.cancel()
         let previous = report
         report = settings
@@ -293,7 +410,8 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
             report.store(for: document?.fileURL)
             pendingSettings = nil
             guard ready else { return }
-            if mode == .pdf { switchTo(.pdf) }
+            if openSplit && mode != .split { switchTo(.split) }
+            else if mode == .pdf { switchTo(.pdf) }
             else {
                 toolbarChanged?()
                 call("window.sunpig.updateLayout(paper, layout)",
@@ -303,7 +421,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         if debounce {
             pendingSettings = Task { [weak self] in
                 do { try await Task.sleep(for: .milliseconds(280)) } catch { return }
-                guard let self, !self.tableEditing else { return }
+                guard let self, !self.blockEditing else { return }
                 update()
             }
         } else { update() }
@@ -329,7 +447,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         printing?.cancel()
         exporting = false
         endProgress()
-        if mode == .pdf && preview == nil { switchTo(returnMode) }
+        if missingPDFPreview { switchTo(returnMode) }
     }
 
     func editFromPDF(_ line: Int) {
@@ -344,14 +462,14 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func switchTo(_ next: WritingMode, compact: Bool = false, chartPlaceholders: Bool = false) {
-        guard ready, !tableEditing else { return }
+        guard ready, !blockEditing else { return }
         if pendingSettings != nil {
             pendingSettings?.cancel()
             pendingSettings = nil
             report.store(for: document?.fileURL)
         }
         if next == .pdf { showStats = false; showIndex = false }
-        if importingImages && (next == .read || next == .pdf) {
+        if importingImages && !next.isEditable {
             requestedMode = next
             return
         }
@@ -361,7 +479,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         if next == .pdf { beginProgress("正在排版 · " + pdfStyle.title) }
         pdfPlan = nil
         printRequest += 1
-        if mode == .live || mode == .source || mode == .split { returnMode = mode }
+        if mode.isEditable { returnMode = mode }
         if mode == .pdf || next == .pdf {
             pdfNavigation.reset(to: mode == .pdf ? pdfNavigation.line : currentLine)
         }
@@ -376,18 +494,20 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         usesChartPlaceholders = next == .pdf && chartPlaceholders
         var layout = report.layout(request: printRequest, compact: compact)
         layout["chartPlaceholders"] = usesChartPlaceholders
-        call("window.sunpig.switchMode(mode, paper, layout)",
-             ["mode": next.rawValue, "paper": paper, "layout": layout])
+        pinch = nil
+        call("window.sunpig.switchMode(mode, paper, layout, zoom)",
+             ["mode": next.rawValue, "paper": paper, "layout": layout, "zoom": previewZoom])
         if next != .pdf { webView.window?.makeFirstResponder(webView) }
     }
 
     func jump(_ line: Int, remember: Bool = true) {
-        guard !tableEditing else { return }
+        guard !blockEditing else { return }
         if mode == .pdf { pdfNavigation.jump(line); return }
         if remember && currentLine != line {
             backStack.append(currentLine)
             if backStack.count > 100 { backStack.remove(at: 1) }
         }
+        if mode != .read { webView.window?.makeFirstResponder(webView) }
         call("window.sunpig.go(line)", ["line":line])
         toolbarChanged?()
     }
@@ -402,18 +522,24 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
         case "ready":
             ready = true
             reload()
+        case "splitFraction":
+            if let fraction = payload as? Double, fraction > 0, fraction < 1 {
+                splitFraction = CGFloat(fraction)
+            }
         case "editorContext":
             webView.editorContext = payload as? Bool == true
             if webView.editorContext && auxiliaryFocus {
                 auxiliaryFocus = false
                 toolbarChanged?()
             }
+        case "previewEditing":
+            previewEditing = payload as? Bool == true
         case "auxiliaryFocus":
             auxiliaryFocus = payload as? Bool == true
             toolbarChanged?()
-        case "tableEditing":
-            tableEditing = payload as? Bool == true
-            if tableEditing {
+        case "blockEditing":
+            blockEditing = payload as? Bool == true
+            if blockEditing {
                 showStats = false
                 showIndex = false
             }
@@ -464,18 +590,15 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
                     try Task.checkCancellation()
                     let source = document?.contents ?? ""
                     let (bytes, notices) = await Task.detached(priority: .userInitiated) {
-                        let samples = plan.glyphs ?? []
-                        let content = source + "\n" + samples.map(\.text).joined() + settings.info.title +
-                            settings.info.header + settings.info.author + settings.info.footer
-                        return (PDFText.preservingCharacters(in: pages, source: content),
-                                GlyphCheck.issues(in: samples, format: settings.format))
+                        (PDFText.preservingCharacters(in: pages, source: source, plan: plan, info: settings.info),
+                         GlyphCheck.issues(in: plan.glyphs ?? [], format: settings.format))
                     }.value
                     try Task.checkCancellation()
                     guard let pdf = PDFDocument(data: bytes), pdf.pageCount > 0 else {
                         throw CocoaError(.fileReadCorruptFile)
                     }
                     guard printRequest == plan.request else { return }
-                    pdfNavigation.prepare(plan, bookmarks: bookmarks, document: pdf)
+                    pdfNavigation.prepare(plan, format: settings.format, bookmarks: bookmarks, document: pdf)
                     pdfIssues = Array((plan.issues + notices).prefix(20))
                     pdfTail = plan.tail
                     pdfPlan = plan
@@ -527,7 +650,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func exportPDF() {
-        guard ready, !tableEditing, !writingRange, let window = webView.window else { return }
+        guard ready, !blockEditing, !writingRange, let window = webView.window else { return }
         guard let pdfData, let pdfPlan, pendingSettings == nil else {
             exporting = true
             if mode != .pdf || errorText != nil || pendingSettings != nil { switchTo(.pdf) }
@@ -584,9 +707,9 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate {
             if self.progress != nil { self.progress = "正在导出 · \(done) / \(total)" }
         }
         try Task.checkCancellation()
-        let source = (document?.contents ?? "") + "\n" + (plan.glyphs ?? []).map(\.text).joined()
+        let source = document?.contents ?? ""
         return await Task.detached(priority: .userInitiated) {
-            PDFText.preservingCharacters(in: bytes, source: source)
+            PDFText.preservingCharacters(in: bytes, source: source, plan: plan, info: settings.info, range: range)
         }.value
     }
 }

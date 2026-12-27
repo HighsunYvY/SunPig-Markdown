@@ -18,7 +18,7 @@
   white-space: normal;
 }
 @media screen and (prefers-color-scheme: dark) {
-  :root:not([data-mode=pdf]) :is(#editor,#reader) figure.sp-chart:not(.sp-sheet *) {
+  :root:not([data-mode=pdf]) :is(#editor,#reader:not(.sp-facing,[data-pdf=academic])) figure.sp-chart:not(.sp-sheet *) {
     --series-0: #56acff;
     --series-1: #afc4b9;
     --series-2: #b58aff;
@@ -127,7 +127,7 @@
 [data-pdf=academic] .sp-chart .sp-zero { stroke:#777; stroke-width:1.1 }
 [data-pdf=academic] .sp-chart .sp-grid { stroke:#d8d8d8 }
 [data-pdf=academic] .prose figure.sp-chart figcaption {
-  font: 9.8pt/13pt KaTeX_Main, "Songti SC", serif;
+  font: var(--academic-caption);
   color: var(--ink);
 }
 

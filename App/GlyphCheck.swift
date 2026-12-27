@@ -10,11 +10,7 @@ enum GlyphCheck {
     }
 
     static func issues(in samples: [Sample], format: ReportFormat) -> [PDFIssue] {
-        let asian =
-            format.chinese.isEmpty ? (format.style == .academic ? "Songti SC" : "PingFang SC") : format.chinese
-        let western =
-            format.english.isEmpty
-            ? (format.style == .academic ? "Times New Roman" : "Helvetica Neue") : format.english
+        let academic = format.style == .academic
         var result: [PDFIssue] = []
         var reported = Set<String>()
         let available: Set<String> =
@@ -25,14 +21,13 @@ enum GlyphCheck {
             result.append(PDFIssue(line: max(1, line), message: text))
         }
 
-        for (chinese, preferred) in [(true, asian), (false, western)] {
-            let specified = !(chinese ? format.chinese : format.english).isEmpty
+        for (chinese, preferred, fallback) in [
+            (true, format.chinese, academic ? "Songti SC" : "PingFang SC"),
+            (false, format.english, academic ? "Times New Roman" : "Helvetica Neue"),
+        ] {
+            let specified = !preferred.isEmpty
             let missing = specified && !available.contains(preferred.lowercased())
-            let face =
-                missing
-                ? (chinese
-                    ? (format.style == .academic ? "Songti SC" : "PingFang SC")
-                    : (format.style == .academic ? "Times New Roman" : "Helvetica Neue")) : preferred
+            let face = specified && !missing ? preferred : fallback
             let font = CTFontCreateWithName(face as CFString, format.points, nil)
             let actual = CTFontCopyFamilyName(font) as String
             var chars = ""

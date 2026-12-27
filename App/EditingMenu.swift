@@ -87,6 +87,21 @@ enum EditingMenu {
         menu.addItem(.separator())
         add(menu, "PDF 分页符", "pageBreak", "rectangle.split.1x2")
             .toolTip = "让当前段落、标题或整个区块从新页开始"
+        let placement = NSMenu(title: "PDF 图片位置")
+        let picture = menu.addItem(withTitle: placement.title, action: nil, keyEquivalent: "")
+        picture.image = NSImage(systemSymbolName: "photo", accessibilityDescription: placement.title)
+        picture.submenu = placement
+        for (title, value, icon) in [
+            ("自动", "auto", "wand.and.stars"), ("原位", "here", "pin"),
+            ("页顶", "top", "arrow.up.to.line"), ("页底", "bottom", "arrow.down.to.line")
+        ] {
+            add(placement, title, "layout.figure." + value, icon)
+                .toolTip = "设置当前或选中的独立图片、图表或图解的位置。同页限制优先。"
+        }
+        add(menu, "所选内容尽量同页", "layout.keep", "text.badge.plus")
+            .toolTip = "尽量将选中段落排在同一页，保留手动分页"
+        add(menu, "解除同页限制", "layout.unkeep", "text.badge.minus")
+            .toolTip = "解除光标所在或选中段落的同页限制"
     }
 
     static func chooseChartFile(_ editor: EditorSession) {

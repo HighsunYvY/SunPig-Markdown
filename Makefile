@@ -7,7 +7,7 @@ APP := build/SunPig Markdown.app
 CONTENTS := $(APP)/Contents
 export ASTRO_TELEMETRY_DISABLED := 1
 
-.PHONY: all deps web native bundle preview run check codex-plugin
+.PHONY: all deps web native bundle release preview run check codex-plugin
 all: bundle
 
 deps: Web/node_modules/.sunpig-install
@@ -22,8 +22,9 @@ web: deps
 native:
 	swift build $(SWIFT_FLAGS) -c $(CONFIG)
 
-# Validate the same two skills used by both distribution paths.
+# Validate the release history and the two bundled skills.
 check: deps
+	$(PYTHON) Scripts/release_code.py
 	$(PYTHON) Scripts/package_codex.py
 	cd Web && npm run check
 	swift build $(SWIFT_FLAGS) -c debug
@@ -32,10 +33,13 @@ check: deps
 codex-plugin:
 	$(PYTHON) Scripts/package_codex.py --archive "$(CODEX_ARCHIVE)"
 
-bundle: web native
+# Only an explicit local release build advances the code. No upload or Git operations.
+bundle release: web native
+	@if [[ "$@" = release && ("$(CONFIG)" != release || "$(PREVIEW)" = 1) ]]; then \
+		echo "调试包和预览包请使用 make CONFIG=debug 或 make preview。"; exit 1; fi
 	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources/Web"
 	$(PYTHON) Scripts/package_codex.py --output "$(CONTENTS)/Resources/SunPigCodex"
-	cp Resources/Info.plist "$(CONTENTS)/Info.plist"
+	@$(PYTHON) Scripts/release_code.py --bundle "$(CONTENTS)/Info.plist" $(if $(filter release,$@),--next)
 ifeq ($(PREVIEW),1)
 	plutil -replace CFBundleIdentifier -string app.sunpig.markdown.preview "$(CONTENTS)/Info.plist"
 	plutil -replace CFBundleName -string "SunPig Markdown Preview" "$(CONTENTS)/Info.plist"
@@ -52,6 +56,7 @@ endif
 		codesign --force --sign - "$$stage/SunPig Markdown.app"; \
 		codesign --verify --strict "$$stage/SunPig Markdown.app"; \
 		ditto --norsrc --noextattr "$$stage/SunPig Markdown.app" "$(APP)"
+	@if [[ "$@" = release ]]; then $(PYTHON) Scripts/release_code.py --record "$(CONTENTS)/Info.plist"; fi
 	@echo "已生成 $(APP)"
 
 # Keep a local trial alongside the regular app, with separate preferences.

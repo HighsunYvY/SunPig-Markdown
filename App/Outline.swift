@@ -2,25 +2,23 @@ import Foundation
 import SwiftUI
 
 /// Headings arrive in source order. Lines are one-based, including in split view.
-struct OutlineEntry: Codable, Identifiable, Equatable {
+struct OutlineEntry: Decodable, Equatable {
     let line: Int
     let level: Int
     let title: String
     let excerpt: String
+}
 
-    var id: Int { line }
+// An insertion above a section should not move its bookmark to another heading.
+struct OutlineBookmark: Hashable {
+    let path: [String]
+    let occurrence: Int
 }
 
 private struct Heading: Identifiable {
-    // An insertion above a section should not move its bookmark to another heading.
-    struct Bookmark: Hashable {
-        let path: [String]
-        let occurrence: Int
-    }
-
     let entry: OutlineEntry
     let parent: String
-    let bookmark: Bookmark
+    let bookmark: OutlineBookmark
     let issue: String?
     var id: Int { entry.line }
 }
@@ -89,15 +87,34 @@ private struct HeadingIndex {
     }
 }
 
+struct WorkspaceOutline: View {
+    let entries: [OutlineEntry]
+    let currentLine: Int
+    @Binding var bookmarks: Set<OutlineBookmark>
+    @Binding var focusRequest: Int
+    let onFocusChange: () -> Void
+    let onJump: (Int) -> Void
+    @State private var index = HeadingIndex()
+
+    var body: some View {
+        OutlinePanel(headings: index.all, currentLine: currentLine,
+                     bookmarks: $bookmarks, focusRequest: $focusRequest,
+                     onFocusChange: onFocusChange, onJump: onJump)
+            .onChange(of: entries, initial: true) {
+                index = HeadingIndex(entries: entries, capacity: entries.count)
+            }
+    }
+}
+
 struct WaveOutline: View {
     let entries: [OutlineEntry]
     let currentLine: Int
     let overPaper: Bool
     @Binding var showIndex: Bool
+    @Binding var bookmarks: Set<OutlineBookmark>
     let onJump: (Int) -> Void
 
     @State private var index = HeadingIndex()
-    @State private var bookmarks: Set<Heading.Bookmark> = []
 
     var body: some View {
         GeometryReader { geometry in
@@ -118,6 +135,7 @@ struct WaveOutline: View {
                         showIndex = false
                         onJump(line)
                     })
+                    .frame(width: 324, height: 380)
                 }
                 .position(x: WaveRail.width / 2, y: geometry.size.height / 2)
         }
@@ -133,7 +151,7 @@ private struct WaveRail: View {
     let currentLine: Int
     let overPaper: Bool
     let container: CGSize
-    @Binding var bookmarks: Set<Heading.Bookmark>
+    @Binding var bookmarks: Set<OutlineBookmark>
     @Binding var showIndex: Bool
     let onJump: (Int) -> Void
 
@@ -238,7 +256,7 @@ private struct WaveRail: View {
 
 private struct BookmarkButton: View {
     let heading: Heading
-    @Binding var bookmarks: Set<Heading.Bookmark>
+    @Binding var bookmarks: Set<OutlineBookmark>
 
     var body: some View {
         let saved = bookmarks.contains(heading.bookmark)
@@ -263,7 +281,7 @@ private struct BookmarkButton: View {
 
 private struct HoverCard: View {
     let heading: Heading
-    @Binding var bookmarks: Set<Heading.Bookmark>
+    @Binding var bookmarks: Set<OutlineBookmark>
     let onExpand: () -> Void
     let onJump: (Int) -> Void
 
@@ -315,7 +333,9 @@ private struct HoverCard: View {
 private struct OutlinePanel: View {
     let headings: [Heading]
     let currentLine: Int
-    @Binding var bookmarks: Set<Heading.Bookmark>
+    @Binding var bookmarks: Set<OutlineBookmark>
+    var focusRequest: Binding<Int>? = nil
+    var onFocusChange: (() -> Void)? = nil
     let onJump: (Int) -> Void
 
     @State private var query = ""
@@ -347,34 +367,100 @@ private struct OutlinePanel: View {
         selection = rows[min(rows.count - 1, max(0, index + offset))].id
     }
 
-    var body: some View {
-        let rows = results
-        VStack(spacing: 10) {
-            TextField("搜索标题", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .focused($searching)
-                .onSubmit {
-                    if let match = rows.first(where: { $0.id == selection }) ?? rows.first {
-                        onJump(match.id)
-                    }
-                }
-                .onMoveCommand { direction in
-                    switch direction {
-                    case .up: move(-1, in: rows)
-                    case .down: move(1, in: rows)
-                    default: break
-                    }
-                }
-            Picker("范围", selection: $scope) {
-                ForEach(Scope.allCases, id: \.self) { item in
-                    Text(item.rawValue).tag(item)
+    private func jump(_ line: Int) {
+        selection = line
+        let wasSearching = searching
+        searching = false
+        // Let the search field finish resigning before restoring the editor.
+        if wasSearching && focusRequest != nil {
+            DispatchQueue.main.async { onJump(line) }
+        } else { onJump(line) }
+    }
+
+    private var scopePicker: some View {
+        Picker("范围", selection: $scope) {
+            ForEach(Scope.allCases, id: \.self) { item in
+                Text(item.rawValue).tag(item)
+            }
+        }
+        .labelsHidden()
+    }
+
+    private func searchField(in rows: [Heading]) -> some View {
+        TextField("搜索标题", text: $query)
+            .focused($searching)
+            .onSubmit {
+                if let match = rows.first(where: { $0.id == selection }) ?? rows.first {
+                    jump(match.id)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.segmented)
+            .onMoveCommand { direction in
+                switch direction {
+                case .up: move(-1, in: rows)
+                case .down: move(1, in: rows)
+                default: break
+                }
+            }
+    }
+
+    private func searchBar(in rows: [Heading]) -> some View {
+        HStack(spacing: 7) {
+            HStack(spacing: 5) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                searchField(in: rows)
+                    .textFieldStyle(.plain)
+                    .onExitCommand {
+                        if query.isEmpty { searching = false }
+                        else { query = "" }
+                    }
+                if !query.isEmpty {
+                    Button { query = ""; searching = true } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("清空搜索")
+                }
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
+            .overlay {
+                RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(Color.accentColor.opacity(searching ? 0.7 : 0), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+            Menu {
+                scopePicker.pickerStyle(.inline)
+            } label: {
+                Image(systemName: scope == .all ? "line.3.horizontal.decrease.circle" :
+                      "line.3.horizontal.decrease.circle.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(scope == .all ? Color.secondary : .accentColor)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .help("筛选标题 · \(scope.rawValue)")
+            .accessibilityLabel("筛选标题")
+            .accessibilityValue(scope.rawValue)
+        }
+    }
+
+    var body: some View {
+        let rows = results
+        let current = HeadingIndex.activeIndex(in: rows, line: currentLine).map { rows[$0].id }
+        VStack(spacing: 8) {
+            if focusRequest == nil {
+                searchField(in: rows).textFieldStyle(.roundedBorder)
+                scopePicker.pickerStyle(.segmented)
+            } else {
+                searchBar(in: rows)
+            }
             if rows.isEmpty {
                 Text(emptyMessage)
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { reader in
@@ -391,18 +477,27 @@ private struct OutlinePanel: View {
                 }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 10)
+        .padding(.top, focusRequest == nil ? 12 : 0)
+        .padding(.bottom, 10)
         .font(.system(size: 13))
-        .frame(width: 324, height: 380)
-        .onAppear {
-            searching = true
-            if let index = HeadingIndex.activeIndex(in: rows, line: currentLine) {
-                selection = rows[index].id
+        .onChange(of: focusRequest?.wrappedValue, initial: true) {
+            if let focusRequest {
+                if focusRequest.wrappedValue != 0 {
+                    searching = true
+                    focusRequest.wrappedValue = 0
+                }
+            } else {
+                searching = true
             }
         }
-        .onChange(of: query) { selection = rows.first?.id }
+        .onChange(of: searching) { onFocusChange?() }
+        .onChange(of: current, initial: true) {
+            if query.isEmpty || !searching { selection = current }
+        }
+        .onChange(of: query) { selection = query.isEmpty ? current : rows.first?.id }
         .onChange(of: scope) {
-            selection = rows.first?.id
+            selection = query.isEmpty ? current : rows.first?.id
             searching = true
         }
         .onChange(of: bookmarks) {
@@ -422,7 +517,7 @@ private struct OutlinePanel: View {
     private func row(_ heading: Heading) -> some View {
         HStack(spacing: 4) {
             Button {
-                onJump(heading.id)
+                jump(heading.id)
             } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     if scope == .structure, let problem = heading.issue {
@@ -438,11 +533,12 @@ private struct OutlinePanel: View {
             }
             .buttonStyle(.plain)
             .help(heading.entry.title)
+            .accessibilityAddTraits(selection == heading.id ? .isSelected : [])
             BookmarkButton(heading: heading, bookmarks: $bookmarks)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Color.primary.opacity(selection == heading.id ? 0.09 : 0),
+        .background(Color.accentColor.opacity(selection == heading.id ? 0.16 : 0),
                     in: RoundedRectangle(cornerRadius: 7))
     }
 }

@@ -1,0 +1,41 @@
+dialog.sp-editor-dialog {
+  max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);
+  margin:auto;padding:16px;overscroll-behavior:contain;
+}
+:is(.sp-block-panel,.sp-table-panel)[open] {display:flex;flex-direction:column}
+:is(.sp-block-panel,.sp-table-panel)::backdrop {background:rgb(0 0 0 / 12%)}
+.sp-editor-dialog :is(header,footer) {
+  display:flex;align-items:center;gap:8px;flex:none;flex-wrap:wrap;
+}
+.sp-editor-dialog h2 {margin:0;font:600 15px/1.45 var(--sans)}
+.sp-editor-dialog footer {justify-content:flex-end}
+:is(.sp-block-panel,.sp-table-panel) footer button {min-width:65px}
+.sp-block-confirm {width:286px}
+.sp-block-confirm::backdrop {background:rgb(0 0 0 / 8%)}
+.sp-block-confirm h2 {white-space:nowrap}
+.sp-block-confirm footer {margin-top:18px}
+.sp-block-confirm .sp-block-remove {color:light-dark(#bd2726,#ff827d)}
+
+.sp-block-panel[open] {width:540px;gap:12px}
+.sp-block-panel h2 {margin-right:auto}
+.sp-block-panel :is(input,textarea),.sp-block-preview {
+  border:1px solid var(--hair);border-radius:9px;
+  background:color-mix(in srgb,var(--surface) 78%,transparent);
+}
+.sp-block-panel :is(input,textarea) {
+  margin:0;color:var(--ink);caret-color:var(--caret);font:13px/1.55 var(--mono);
+}
+.sp-block-panel input {width:152px;max-width:100%;padding:4px 8px}
+.sp-block-panel textarea {
+  width:100%;min-height:52px;max-height:54vh;resize:vertical;padding:10px 12px;tab-size:4;
+}
+.sp-block-panel :is(input,textarea):focus {outline:2px solid var(--caret);outline-offset:-1px}
+.sp-block-preview {
+  padding:14px;text-align:center;min-height:52px;max-height:30vh;
+  overflow:auto;overscroll-behavior:contain;
+}
+.sp-block-preview:empty::after {content:"公式预览";color:var(--muted)}
+.sp-block-preview .katex-display {margin:0;min-width:100%;width:max-content}
+.sp-block-preview .katex {font-size:18px}
+.sp-block-panel footer span {margin-right:auto;flex:1 1 100px}
+.sp-block-panel footer span:not(.sp-formula-issue) {color:var(--muted)}

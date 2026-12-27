@@ -1,121 +1,88 @@
+import { compute } from "./layoutBridge";
 import { size, type Slice } from "./pageBreaks";
+
+function kind(el:HTMLElement) {
+  if (el.matches(".sp-chart")) return el.querySelector("[data-omitted]") ? undefined : "chart";
+  if (el.matches(".sp-diagram-error")) return;
+  if (el.matches(".sp-diagram")) return "diagram";
+  if (el.matches("figure[data-placement=here]")) return "here";
+  if (el.matches(".math-block")) return "math";
+  if (el.matches("table") && el.closest(".sp-tight")) return "tight";
+  return el.localName;
+}
+
+function whitespace(article:HTMLElement,slices:Slice[],height:number,origin:number) {
+  const blocks = [];
+  let manual=false;
+  for (const el of article.children) {
+    if (!(el instanceof HTMLElement)) continue;
+    if (el.matches(".pdf-break")) { manual = true; continue; }
+    const rect = el.getBoundingClientRect();
+    const top = Math.round(rect.top - origin), bottom = Math.round(rect.bottom - origin);
+    if (bottom <= top) continue;
+    blocks.push({top,bottom,kind:kind(el),line:Number(el.dataset.line)||0,group:el.dataset.keepGroup,
+      heading:el.matches("h1,h2,h3,h4,h5,h6,.sp-table-caption"),paragraph:el.matches("p"),
+      forced:manual||el.hasAttribute("data-chapter"),
+      fixed:el.matches(".sp-cover,.sp-contents-title,.sp-contents-entry,[data-placement=top],[data-placement=bottom]")});
+    manual=false;
+  }
+  return compute<{line:number;message:string}[]>("gaps",{height,blocks,
+    slices:slices.map(s=>({...s,header:size(s.header),generated:!!s.generated}))});
+}
 
 // Inspect the decoded print DOM and the exact cuts sent to Quartz. External
 // links never trigger a network request. Keep diagnostics short and actionable.
-export function pdfChecks(article: HTMLElement, slices: Slice[], height: number, pages: Map<string, number>) {
-  const issues: { line: number; message: string }[] = [];
-  const seen = new Set<string>();
-  const column = article.getBoundingClientRect();
-  function report(el: Element, message: string) {
-    const line = Number(
-      el.closest("[data-line]")?.getAttribute("data-line") ??
-        el.querySelector("[data-line]")?.getAttribute("data-line") ??
-        1
-    );
-    const key = line + ":" + message;
-    if (line > 0 && issues.length < 20 && !seen.has(key)) {
-      seen.add(key);
-      issues.push({ line, message });
-    }
-  }
+export async function pdfChecks(article: HTMLElement, slices: Slice[], height: number, pages: Map<string, string>) {
+  const column = article.getBoundingClientRect(), boxes = [];
+  const lineOf = (el:Element)=>Number((el.closest("[data-line]") ?? el.querySelector("[data-line]"))?.getAttribute("data-line")) || 1;
   const check =
     'img,.image-placeholder,a[href^="#"],.math-inline > code,.math-block > code,' +
     ".katex-html > .katex-base,.katex-tag,.katex-display,pre,table,.sp-chart,.sp-diagram,blockquote," +
     "[data-bad-label],[data-duplicate-label],p,th,td,.sp-cover,.sp-contents-entry";
   for (const el of article.querySelectorAll<HTMLElement>(check)) {
-    if (issues.length >= 20) break;
-    if (el.dataset.badLabel) report(el, el.dataset.badLabel);
-    if (el.dataset.unsupported) report(el, el.dataset.unsupported);
-    if (el.dataset.duplicateLabel) report(el, "重复的章节标签 " + el.dataset.duplicateLabel);
-    if (el.matches(".image-placeholder")) report(el, "图片以文字替代，请检查路径");
-    if (el.matches(".sp-chart") && el.querySelector("[data-omitted]"))
-      report(el, "图表未生成，此处仅保留占位提示");
-    if (el.matches(".sp-diagram-error")) report(el, "图解将以源码显示，请检查 Mermaid 语法");
-    if (el.matches(".math-inline > code,.math-block > code")) report(el, "公式将以源码显示");
+    const errors = [el.dataset.badLabel,el.dataset.unsupported].filter(Boolean);
+    if (el.matches(".image-placeholder")) errors.push("image");
+    if (el.matches(".sp-chart") && el.querySelector("[data-omitted]")) errors.push("chart");
+    if (el.matches(".sp-diagram-error")) errors.push("diagram");
+    if (el.matches(".math-inline > code,.math-block > code")) errors.push("formula");
+    const common = {line:lineOf(el),errors,duplicate:el.dataset.duplicateLabel};
     if (el instanceof HTMLAnchorElement) {
       if (el.dataset.localLink !== undefined) continue;
       let id = "";
-      try {
-        id = decodeURIComponent(el.hash.slice(1));
-      } catch {
-        /* invalid fragment */
-      }
-      const page = pages.get(id);
-      if (!page || el.matches(".sp-missing-ref")) report(el, "找不到引用目标 " + id.slice(0, 40));
-      else if (
-        el.matches(".sp-contents-entry") &&
-        el.querySelector(".sp-target-page")?.textContent !== String(page)
-      )
-        report(el, "目录页码和正文不一致");
-      else if (el.dataset.ref?.startsWith("page:") && el.textContent !== "第 " + page + " 页")
-        report(el, "页码引用与正文不一致");
+      try { id = decodeURIComponent(el.hash.slice(1)); } catch { /* invalid fragment */ }
+      boxes.push({...common,id,page:pages.get(id),missing:el.matches(".sp-missing-ref"),
+        toc:el.matches(".sp-contents-entry") ? el.querySelector(".sp-target-page")?.textContent ?? "" : undefined,
+        reference:el.dataset.ref?.startsWith("page:") ? el.textContent : undefined});
       continue;
     }
     const rect = el.getBoundingClientRect();
-    if (el instanceof HTMLImageElement) {
-      if (!el.naturalWidth) report(el, "图片加载失败，请检查文件");
-      else if (rect.width > 0 && (el.naturalWidth / rect.width) * 96 < 149.5) {
-        const dpi = Math.round((el.naturalWidth / rect.width) * 96);
-        report(
-          el,
-          "图片约 " +
-            dpi +
-            " dpi，建议宽度不超过 " +
-            Math.max(1, Math.floor((el.naturalWidth * 25.4) / 150)) +
-            " mm"
-        );
-      }
-      if (el.width && Number(el.getAttribute("width")) > rect.width + 1)
-        report(el, "指定图片宽度超出版面，已按可用空间缩小");
-    }
-    if (parseFloat(el.style.zoom) < 0.75 && el.matches(".katex-display")) report(el, "公式缩小较多，建议拆分");
-    if (!rect.width || !rect.height) continue;
-    const overflow = el.matches("p,pre,th,td,.sp-chart,.sp-diagram,table") && el.scrollWidth > el.clientWidth + 2;
-    if (rect.left < column.left - 1 || rect.right > column.right + 1 || overflow)
-      report(el, "内容超出 PDF 正文边界");
-    if (el.matches(".sp-chart,.sp-cover,.sp-diagram:not(.sp-diagram-error)") && rect.height > height + 1)
-      report(el, "图形或封面过高，请调整纸张或减少内容");
+    boxes.push({...common,width:rect.width,height:rect.height,left:rect.left-column.left,right:rect.right-column.left,
+      natural:el instanceof HTMLImageElement ? el.naturalWidth : undefined,
+      requested:el instanceof HTMLImageElement && el.width ? Number(el.getAttribute("width")) : undefined,
+      scale:el.matches(".katex-display") ? parseFloat(el.style.zoom) : undefined,
+      overflow:el.matches("p,pre,th,td,.sp-chart,.sp-diagram,table") ? el.scrollWidth-el.clientWidth : undefined,
+      graphic:el.matches(".sp-chart,.sp-cover,.sp-diagram:not(.sp-diagram-error)")});
   }
-  // Check only the page boundaries that actually cross a row. Long tables
-  // normally cut between rows and therefore need no per-character traversal.
-  const cuts = slices.slice(1).map(s => s.top + column.top);
-  let n = 0;
   for (const row of article.querySelectorAll<HTMLTableRowElement>("tr.pdf-tall-row")) {
-    const b = row.getBoundingClientRect();
-    while (n < cuts.length && cuts[n] < b.top + 0.5) n++;
-    for (let i = n; i < cuts.length && cuts[i] < b.bottom - 0.5; i++) {
-      const range = new Range(),
-        walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) {
-        if (!walker.currentNode.textContent?.trim()) continue;
-        range.selectNodeContents(walker.currentNode);
-        if ([...range.getClientRects()].some(r => r.top < cuts[i] - 0.6 && r.bottom > cuts[i] + 0.6)) {
-          report(row, "此行过高，分页线可能穿过文字，请拆分单元格");
-          break;
-        }
-      }
+    const b = row.getBoundingClientRect(), ink = [];
+    const range = new Range(), walker = document.createTreeWalker(row,NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue;
+      range.selectNodeContents(walker.currentNode);
+      for (const r of range.getClientRects()) ink.push([r.top-column.top,r.bottom-column.top]);
     }
+    boxes.push({line:lineOf(row),errors:[],row:ink,top:b.top-column.top,bottom:b.bottom-column.top});
   }
   for (const h of article.querySelectorAll<HTMLElement>("h1,h2,h3,h4,h5,h6,.sp-contents-title")) {
     const next = h.nextElementSibling;
     if (!next || next.matches(".pdf-break,[data-chapter]")) continue;
-    const end = h.getBoundingClientRect().bottom - column.top;
-    const top = next.getBoundingClientRect().top - column.top;
-    if (slices.some((s, i) => i < slices.length - 1 && Math.abs(s.bottom - end) < 1 && top >= s.bottom - 0.5))
-      report(h, "页尾只有标题，建议与下一段一起分页");
+    boxes.push({line:lineOf(h),errors:[],heading:h.getBoundingClientRect().bottom-column.top,
+      next:next.getBoundingClientRect().top-column.top});
   }
-  if (slices.length > 1 && issues.length < 20) {
-    const manual = new Set<number>();
-    for (const node of article.querySelectorAll(".pdf-break + :not(.pdf-break),[data-chapter]"))
-      manual.add(Math.round(node.getBoundingClientRect().top - column.top));
-    for (let i = 0; i < slices.length - 1; i++) {
-      const page = slices[i];
-      if (size(page) + size(page.header) > 0.25 * height || manual.has(slices[i + 1].top)) continue;
-      const first = article.querySelector('[data-line="' + page.line + '"]');
-      if (first) report(first, "第 " + (i + 1) + " 页留白较多，请检查后续大块内容");
-    }
-  }
-  return issues;
+  const gaps = slices.length > 1 ? await whitespace(article,slices,height,column.top) : [];
+  return compute<{line:number;message:string}[]>("review",{
+    width:column.width,height,boxes,starts:slices.slice(1).map(s=>s.top),ends:slices.map(s=>s.bottom),gaps
+  });
 }
 
 // Track the first source location of each distinct printable scalar. Never

@@ -1,0 +1,329 @@
+/* The sidebar participates in the workspace layout. The index, wave and
+   counters float above the margins and never change the writing column. */
+:is(#win-sidebar, .win-status, .win-pane-float, .win-wave) {
+  --win-current: color-mix(in srgb, var(--accent) 10%, transparent);
+  --win-segment: var(--surface);
+  color: var(--ink);
+  font: 400 13px/1.48 var(--sans);
+  user-select: none;
+}
+:is(#win-sidebar, .win-status, .win-pane-float, .win-wave)[hidden],
+:is(#win-sidebar, .win-status, .win-pane-float) [hidden] { display: none }
+.win-pane-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  font: inherit;
+  cursor: default;
+}
+.win-pane-btn:where(:enabled:hover):where(:not(.win-wave)) { background: var(--win-hover) }
+.win-pane-btn:where(:enabled:active):where(:not(.win-wave)) { background: var(--hair) }
+.win-pane-btn:disabled { opacity: .38 }
+.win-pane-btn:focus-visible, .win-side-grip:focus-visible {
+  outline: 2px solid var(--caret);
+  outline-offset: -2px;
+}
+.win-pane-btn svg, .win-heading-search svg, .win-files-empty > svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.win-pane-row { display: flex; align-items: center; gap: 6px; flex: none }
+.win-pane-row > .win-pane-btn:not(:first-child) {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+.win-pane-float, .win-side-body .win-chapters .win-pane-select {
+  position: fixed;
+  z-index: 25;
+  max-height: calc(100vh - var(--win-bar) - 20px);
+  border-radius: 16px;
+  border: 1px solid var(--hair);
+  background: var(--win-glass);
+  backdrop-filter: blur(26px) saturate(155%);
+  box-shadow: var(--win-shadow);
+}
+
+#win-sidebar { display: flex; flex: none; min-width: 0; min-height: 0 }
+.win-side-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  margin: 6px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--ink) 3%, var(--surface));
+  box-shadow: inset 0 1px 0 #ffffff0d;
+}
+.win-side-grip { width: 8px; flex: none; cursor: col-resize; touch-action: none; border-radius: 6px }
+.win-side-grip:is(:hover,:active) {
+  background: linear-gradient(var(--hair),var(--hair)) center / 2px calc(100% - 40px) no-repeat;
+}
+.win-side-header { padding: 11px 10px 12px; gap: 9px }
+.win-pane-select {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
+}
+.win-side-header .win-pane-select { flex: 1 }
+.win-pane-select .win-pane-btn { height: 27px; flex: 1; color: var(--muted) }
+.win-pane-select .win-pane-btn[aria-pressed=true] {
+  background: var(--win-segment);
+  color: var(--ink);
+  box-shadow: 0 1px 4px #0002, 0 0 1px #0002;
+  font-weight: 500;
+}
+.win-pane-note, .win-files-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  color: var(--muted);
+  text-align: center;
+  padding: 8px 4px;
+}
+.win-pane-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.win-files, .win-chapters { display: flex; flex-direction: column; flex: 1; min-height: 0 }
+.win-files-empty { gap: 14px }
+.win-files-empty > svg { width: 34px; height: 34px; stroke-width: 1.4 }
+.win-files-empty button {
+  background: var(--win-glass);
+  color: var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 1px 4px #0002;
+  padding: 6px 14px;
+}
+.win-file-header { margin: 0 10px 6px; padding: 0 0 8px; border-bottom: 1px solid var(--hair) }
+.win-file-header .win-pane-btn:first-child {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 7px;
+  height: 28px;
+  font-weight: 500;
+  padding: 0 4px;
+}
+.win-file-list, .win-heading-list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 8px 10px;
+}
+.win-file-row.win-pane-btn {
+  display: flex;
+  justify-content: flex-start;
+  gap: 7px;
+  padding: 0 6px 0 23px;
+  width: 100%;
+  height: 30px;
+  margin-bottom: 1px;
+}
+.win-file-row[aria-expanded] { padding-left: 4px; gap: 7px }
+.win-file-row[aria-expanded] svg:first-child { width: 12px; height: 12px; stroke-width: 2 }
+.win-file-row[aria-expanded=true] svg:first-child { transform: rotate(90deg) }
+.win-file-row[aria-expanded=true] svg + svg { fill: var(--hair) }
+.win-file-children { padding-left: 13px }
+.win-file-header span, .win-file-row span, .win-parent {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.win-file-row[aria-current=page], .win-heading-row[aria-current=location] { background: var(--win-current) }
+
+.win-chapters { position: relative; gap: 10px }
+.win-chapters[inert] { opacity: .55 }
+.win-chapters.win-pane-float {
+  position: fixed;
+  top: calc((100vh + var(--win-bar)) / 2);
+  left: 44px;
+  transform: translateY(-50%);
+  width: min(324px, 100vw - 54px);
+  height: 380px;
+  padding: 12px 0 0;
+}
+.win-heading-search { margin: 0 10px; color: var(--muted) }
+.win-heading-search label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
+  flex: 1;
+  min-width: 0;
+  border: 1px solid var(--hair);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+  border-radius: 14px;
+}
+.win-heading-search label:focus-within { outline: 1.5px solid var(--caret); outline-offset: -1px }
+.win-heading-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  outline: none;
+}
+.win-heading-search input::placeholder { color: var(--muted) }
+.win-heading-search .win-pane-btn[aria-pressed=true], .win-bookmark[aria-pressed=true] { color: var(--accent) }
+.win-side-body .win-chapters .win-pane-select {
+  position: absolute;
+  top: 32px;
+  right: 10px;
+  flex-direction: column;
+  padding: 5px;
+  border-radius: 12px;
+}
+.win-side-body .win-chapters .win-pane-select button {
+  flex: none;
+  height: 29px;
+  padding: 0 12px;
+  justify-content: flex-start;
+}
+.win-chapters.win-pane-float .win-pane-select { margin: 0 10px }
+.win-heading-list { display: flex; flex-direction: column; gap: 1px }
+.win-heading-row { min-height: 30px; border-radius: 7px; gap: 0; padding-right: 2px }
+.win-heading-row, .win-file-row { content-visibility: auto; contain-intrinsic-block-size: auto 30px }
+.win-heading-row:hover:not([aria-current]) { background: var(--win-hover) }
+.win-heading-row button:first-child, .win-chapter-card .win-pane-row button:first-child {
+  flex: 1;
+  min-height: 30px;
+  align-items: stretch;
+  flex-direction: column;
+  padding-block: 3px;
+  text-align: left;
+  background: transparent;
+}
+.win-issue, .win-parent { color: var(--muted); font-weight: 400; font-size: 12px }
+.win-chapter-name, .win-chapter-card > button {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.win-bookmark[aria-pressed=true] svg { fill: var(--accent); stroke: var(--accent) }
+@media (hover:hover) {
+  .win-heading-row:not([aria-current],:hover,:focus-within) .win-bookmark[aria-pressed=false] { opacity: 0 }
+}
+
+.win-wave.win-pane-btn {
+  position: fixed;
+  z-index: 7;
+  left: 0;
+  top: calc((100vh + var(--win-bar)) / 2);
+  transform: translateY(-50%);
+  width: 44px;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-left: 14px;
+  background: transparent;
+}
+.win-wave > span {
+  height: 2px;
+  width: 26px;
+  margin-block: 4px;
+  background: currentColor;
+  opacity: .2;
+  transform-origin: left;
+}
+.win-wave > span.win-wave-current { opacity: .94 }
+.win-chapter-card { left: 44px; width: min(320px, 100vw - 58px); padding: 8px 11px; border-radius: 13px }
+.win-chapter-card .win-pane-row { gap: 1px }
+.win-chapter-card .win-chapter-name { font-weight: 500 }
+.win-chapter-card > button { -webkit-line-clamp: 3; color: var(--muted); text-align: left; margin-top: 5px }
+
+.win-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: fixed;
+  right: calc(var(--win-inspector, 0px) + 16px);
+  bottom: 14px;
+  z-index: 7;
+  font-variant-numeric: tabular-nums;
+}
+.win-zoom, .win-status > button {
+  display: flex;
+  border-radius: 999px;
+  border: 1px solid var(--win-line);
+  background: var(--win-tint);
+  backdrop-filter: blur(22px) saturate(150%);
+  box-shadow: var(--win-rim);
+}
+.win-status > button { padding: 0 12px; min-height: 30px; color: var(--muted) }
+.win-status > button:enabled:is(:hover,:active), .win-status > button[aria-expanded=true] {
+  color: var(--ink);
+  background: var(--win-glass);
+  border-color: var(--muted);
+}
+.win-zoom { padding-inline: 4px }
+.win-zoom button { width: 28px; height: 28px; border-radius: 14px }
+.win-zoom button:nth-child(2) { width: 48px; font-weight: 500 }
+.win-stats {
+  right: calc(var(--win-inspector, 0px) + 16px);
+  bottom: 54px;
+  max-height: calc(100vh - var(--win-bar) - 62px);
+  padding: 16px;
+  overflow-y: auto;
+  font-variant-numeric: tabular-nums;
+}
+.win-stats table { width: 100%; border-collapse: collapse }
+.win-stats :is(th,td) { text-align: right; padding: 4px 0 4px 16px }
+.win-stats th:first-child { text-align: left; padding-left: 0 }
+.win-stats thead th { font-weight: 600; padding-block: 0 9px; border-bottom: 1px solid var(--hair) }
+.win-stats tbody th { color: var(--muted); font-weight: 400 }
+.win-stats tbody tr:first-child > * { padding-top: 9px }
+.win-stats p { color: var(--muted); max-width: 278px; margin: 9px 0 0; font-size: 12px }
+
+@media (prefers-color-scheme: dark) {
+  :is(#win-sidebar, .win-pane-float) {
+    --win-current: #619fde3b;
+    --win-segment: #ffffff25;
+  }
+  .win-wave > span { opacity: .28 }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .win-wave > span { transition: transform .115s ease-out, opacity .115s ease-out }
+  .win-chapter-card { transition: top .11s ease-out }
+  .win-bookmark { transition: opacity .12s ease }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .win-pane-float, .win-zoom, .win-status > button, .win-side-body .win-chapters .win-pane-select {
+    background: var(--surface);
+    backdrop-filter: none;
+  }
+}
+@media (forced-colors: active) {
+  .win-wave > span { background: CanvasText }
+  .win-pane-select [aria-pressed=true], .win-file-row[aria-current], .win-heading-row[aria-current] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}

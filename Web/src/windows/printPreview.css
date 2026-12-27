@@ -1,0 +1,97 @@
+/* Keep the shared print renderer measurable while the virtual sheets are visible. */
+:root[data-platform=windows] :is(.sp-proof-pages,.sp-proof-stage) {
+  --sans:"Segoe UI","Microsoft YaHei","Microsoft YaHei UI",sans-serif;
+}
+:root[data-platform=windows] .sp-sheet-label {font-family:var(--sans)}
+:root[data-platform=windows] [data-pdf=academic] .sp-sheet-label {
+  font-family:"Times New Roman","SimSun","Microsoft YaHei",serif;
+}
+#workspace.win-print-source {visibility:hidden;pointer-events:none;overflow:hidden}
+:root[data-mode=pdf]:has(.win-pdf) body {overflow:hidden}
+.win-pdf:not([hidden]) {
+  position:fixed;z-index:6;
+  inset:var(--win-bar) var(--win-inspector,0px) 0 0;
+  background:color-mix(in srgb,var(--surface),var(--ink) 6%);
+  display:flex;flex-direction:column;
+  container-type:inline-size;
+}
+.win-pdf-viewport {
+  flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+  scrollbar-gutter:stable both-edges;
+  outline:none;
+}
+.win-pdf-notice {position:absolute;inset:45% 0 auto;text-align:center;color:var(--muted)}
+.win-pdf-notice button {
+  margin-inline-start:8px;
+  border:1px solid var(--win-line);border-radius:7px;
+  font:inherit;padding:4px 8px;background:var(--win-field);color:var(--ink);
+}
+.win-pdf .win-pdf-bar:not([hidden]) {
+  display:flex;align-items:center;justify-content:center;
+  flex-wrap:wrap;gap:3px;
+  padding:5px 7px;margin:6px 8px 12px;
+  align-self:center;border-radius:17px;
+  font-variant-numeric:tabular-nums;
+}
+.win-pdf-bar button:not(.win-report-primary),.win-pdf-issues button {
+  border:0;background:transparent;box-shadow:none;
+}
+.win-pdf-bar span {min-width:38px;text-align:center}
+.win-pdf-bar i {height:16px;width:1px;background:var(--win-line);margin-inline:3px}
+.win-pdf .win-pdf-bar input {width:50px;text-align:center;padding-inline:3px}
+.win-pdf-bar input::-webkit-inner-spin-button {appearance:none}
+.win-pdf-bar button[aria-pressed=true]:enabled {
+  background:color-mix(in srgb,var(--accent) 13%,transparent);
+  color:var(--accent);
+}
+.win-pdf .win-pdf-issues {
+  position:absolute;right:10px;bottom:68px;
+  max-height:60%;width:min(370px,100% - 20px);overflow:auto;
+  padding:5px;
+}
+.win-pdf .win-pdf-issues button {text-align:left;display:block;width:100%;white-space:normal}
+.win-pdf-issues strong {display:block;padding:6px 9px}
+.win-print-dialog {
+  width:min(410px,100vw - 32px);padding:20px;
+}
+.win-print-dialog::backdrop {background:#12181e40}
+.win-print-dialog p {color:var(--muted);margin:9px 0 16px}
+.win-print-dialog input {display:block;width:100%;margin-top:6px;padding:6px 9px}
+.win-print-pages,.win-print-dialog footer {display:flex;gap:8px;align-items:end;flex-wrap:wrap}
+.win-print-pages label {flex:1 1 190px}
+.win-print-pages button {margin-bottom:3px}
+.win-print-dialog footer {margin-top:18px;justify-content:flex-end}
+.win-print-dialog footer button:last-child {order:-1;margin-right:auto}
+.win-print-dialog [inert] {opacity:.6}
+.win-print-dialog [role=status] {overflow-wrap:anywhere}
+.win-print-dialog [role=status] button {margin-left:8px}
+.win-print-target {position:absolute;left:0;width:1px;height:1px}
+
+@media screen {
+  .win-print-output {
+    position:fixed;top:0;right:100%;visibility:hidden;pointer-events:none;
+  }
+}
+@media print {
+  :root:has(.win-print-output), :root:has(.win-print-output) body {
+    display:block!important;overflow:visible!important;
+    width:auto!important;height:auto!important;
+    margin:0!important;padding:0!important;
+    background:white!important;
+  }
+  body:has(.win-print-output) > :not(.win-print-output),
+  .win-print-dialog::backdrop,
+  body:has(.win-print-output) #workspace {display:none!important}
+  .win-print-output.sp-proof-pages {position:static;overflow:visible;print-color-adjust:exact}
+  .win-print-output > .sp-sheet {
+    position:relative;top:auto!important;left:auto!important;
+    transform:none!important;
+    box-shadow:none;
+    /* Round inward at the hardware page edge, well outside the body margins. */
+    max-width:100%;
+    max-height:calc(var(--win-sheet-height) - 1px);
+    break-inside:avoid;
+    break-after:page;
+  }
+  .win-print-output > .sp-sheet:last-child {break-after:auto}
+}

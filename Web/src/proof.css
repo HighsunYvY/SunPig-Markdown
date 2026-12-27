@@ -9,13 +9,13 @@
   font:400 14px/24px var(--sans);color:var(--text);letter-spacing:normal;
 }
 .sp-proof-stage {position:fixed;left:-5000px;top:0;visibility:hidden;pointer-events:none;width:var(--paper-width)}
-#reader.sp-facing {background:color-mix(in srgb,var(--surface),var(--ink) 6%);zoom:1!important;overflow-x:hidden}
+#reader.sp-facing {background:color-mix(in srgb,var(--surface),var(--ink) 6%);overscroll-behavior-x:contain}
 #reader.sp-facing > article {display:none}
 .sp-proof-pages {position:relative;overflow:hidden}
 .sp-sheet {position:absolute;overflow:hidden;background:white;transform-origin:0 0;box-shadow:0 1px 7px #0002}
 .sp-cut {position:absolute;overflow:hidden}
 .sp-sheet-label {position:absolute;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:9pt/1.25 "Helvetica Neue",sans-serif;color:#737373;transform:translateY(-50%)}
-[data-pdf=academic] .sp-sheet-label {font:10.5pt/1.25 "Times New Roman",serif;color:black}
+[data-pdf=academic] .sp-sheet-label {font:10.5pt/1.25 "Times New Roman","Songti SC",serif;color:black}
 .sp-guide-layer,.sp-proof-badge {position:absolute;pointer-events:none;user-select:none;font:11px/1.4 var(--sans);color:var(--muted);font-variant-numeric:tabular-nums}
 .sp-guide-layer {inset:0;overflow:hidden}
 .sp-proof-badge {right:16px;bottom:54px;border-radius:8px;padding:4px 8px;background:var(--surface);box-shadow:0 0 0 .5px var(--hair);max-width:86%}

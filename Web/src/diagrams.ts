@@ -1,6 +1,7 @@
 // The optional classic bundle stays out of the editor's startup imports.
 // The URL points to a packaged, pinned resource. No network or arbitrary HTML.
 import bundle from "@mermaid-js/tiny/dist/mermaid.tiny.js?url";
+import { copyBlockInfo } from "./prose";
 
 type Mermaid = {
   initialize(options: Record<string, unknown>): void;
@@ -38,7 +39,7 @@ export async function showDiagrams(root: HTMLElement, print = false) {
       const source = slot.content.textContent || "";
       const figure = document.createElement("figure");
       figure.className = "sp-diagram";
-      figure.dataset.line = slot.dataset.line;
+      copyBlockInfo(slot, figure);
       const scratch = document.createElement("div");
       scratch.className = "sp-diagram-stage";
       try {

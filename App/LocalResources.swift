@@ -22,6 +22,7 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
     nonisolated static let maxImageBytes = 24 * 1024 * 1024
     private nonisolated static let maxChartBytes = 4 * 1024 * 1024
     private static let editorOrigin = "sunpig://app"
+    static let editorURL = URL(string: editorOrigin + "/index.html")!
     private nonisolated static let imageExtensions = ["png", "jpg", "gif", "webp", "heic", "avif"]
 
     private enum ImageError: String, LocalizedError {
@@ -51,7 +52,7 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
         }
         let chartData = parts.scheme == "sunpig-asset" && parts.host == "data"
         if chartData {
-            guard webView.url?.absoluteString == Self.editorOrigin + "/index.html",
+            guard webView.url?.absoluteString == Self.editorURL.absoluteString,
                   task.request.value(forHTTPHeaderField: "Origin") == Self.editorOrigin else {
                 task.didFailWithError(URLError(.noPermissionsToReadFile))
                 return
@@ -307,7 +308,7 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
         try Task.checkCancellation()
         guard folder.isFileURL else { throw ImageError.directory }
         let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
-        let root = Darwin.open(folder.path, flags)
+        let root = Darwin.open(folder.assetPathForOpen, flags)
         guard root >= 0 else { throw ImageError.directory }
         defer { Darwin.close(root) }
         let created = mkdirat(root, "images", 0o755) == 0
@@ -363,7 +364,7 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             throw URLError(.badURL)
         }
         let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
-        var directory = Darwin.open(folder.path, flags)
+        var directory = Darwin.open(folder.assetPathForOpen, flags)
         guard directory >= 0 else { throw URLError(.noPermissionsToReadFile) }
         defer { Darwin.close(directory) }
         try checkChartEntry(directory)

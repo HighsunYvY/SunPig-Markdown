@@ -1,12 +1,8 @@
+import { copyText, copyIcons, toolButton } from "./toolbar";
 import "./readerActions.css";
 
 const targets = "pre,h1[id],h2[id],h3[id],h4[id],h5[id],h6[id]";
-const icons = {
-  copy: "M9 7h6a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2ZM4 13a2 2 0 0 1-1-2V5a2 2 0 0 1 2-2h6a2 2 0 0 1 2 1",
-  link: "M8 11a4 4 0 0 0 6 0l2-2a4 4 0 1 0-5-6L9 5m3 4a4 4 0 0 0-6 0l-2 2a4 4 0 1 0 5 6l2-2",
-  done: "M3 10l5 5L17 5",
-  error: "M10 4v7m0 4v.2"
-};
+const linkIcon = "M8 11a4 4 0 0 0 6 0l2-2a4 4 0 1 0-5-6L9 5m3 4a4 4 0 0 0-6 0l-2 2a4 4 0 1 0 5 6l2-2";
 
 function markdownLink(heading: HTMLElement) {
   // Use the actual slug, including the renderer's suffix for repeated titles.
@@ -19,26 +15,6 @@ function markdownLink(heading: HTMLElement) {
   return "[" + label.replace(/[\\[\]*_\x60$~<>&]/g, "\\$&") + "](#" + heading.id + ")";
 }
 
-// WebKit may not expose navigator.clipboard on the local URL scheme. Supply
-// text during this gesture only, leaving the selection and CodeMirror intact.
-async function copyText(text: string) {
-  if (navigator.clipboard?.writeText) {
-    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
-  }
-  let written = false;
-  function write(event: ClipboardEvent) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (!event.clipboardData) return;
-    event.clipboardData.setData("text/plain", text);
-    written = true;
-  }
-  document.addEventListener("copy", write, true);
-  try { return document.execCommand("copy") && written; }
-  catch { return false; }
-  finally { document.removeEventListener("copy", write, true); }
-}
-
 const installed = new WeakMap<HTMLElement, () => void>();
 
 // One shared control outside the article. No per-block listeners, layout
@@ -47,12 +23,9 @@ export function installReaderActions(article: HTMLElement) {
   const refresh = installed.get(article);
   if (refresh) return refresh();
   const reader = article.parentElement!;
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "sp-tool sp-reader-action";
+  const button = toolButton("复制代码或章节链接", copyIcons.copy, 16, 1.7);
+  button.classList.add("sp-reader-action");
   button.setAttribute("aria-description", "用上下方向键切换标题和代码块，按回车复制。");
-  button.innerHTML = '<svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" ' +
-    'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path/></svg>';
   const path = button.querySelector("path")!;
   const status = document.createElement("span");
   status.className = "sp-reader-status";
@@ -93,7 +66,7 @@ export function installReaderActions(article: HTMLElement) {
     button.classList.toggle("code", code);
     button.title = code ? "复制代码" : "复制 Markdown 章节链接";
     button.setAttribute("aria-label", button.title);
-    path.setAttribute("d", code ? icons.copy : icons.link);
+    path.setAttribute("d", code ? copyIcons.copy : linkIcon);
     position();
   }
   reader.addEventListener("pointerover", event => {
@@ -111,7 +84,7 @@ export function installReaderActions(article: HTMLElement) {
     const text = target.tagName === "PRE" ? target.textContent ?? "" : markdownLink(target);
     const ok = await copyText(text);
     if (target !== active) return;
-    path.setAttribute("d", ok ? icons.done : icons.error);
+    path.setAttribute("d", ok ? copyIcons.done : copyIcons.error);
     status.textContent = button.title = ok ? "已复制" : "复制失败";
     clearTimeout(timer);
     timer = window.setTimeout(() => show(active), 1400);

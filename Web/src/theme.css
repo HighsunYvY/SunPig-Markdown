@@ -49,8 +49,8 @@
     --code-ink: #e1e4e8;
     --code-bg: linear-gradient(45deg,#252525,#282829);
   }
-  :root:not([data-mode=pdf]) :is(#editor,#reader:not(.sp-facing)) .shiki,
-  :root:not([data-mode=pdf]) :is(#editor,#reader:not(.sp-facing)) .shiki span {
+  :root:not([data-mode=pdf]) :is(#editor,#reader:not(.sp-facing,[data-pdf=academic])) .shiki,
+  :root:not([data-mode=pdf]) :is(#editor,#reader:not(.sp-facing,[data-pdf=academic])) .shiki span {
     color:var(--shiki-dark,inherit)!important;
   }
   :root:not([data-mode=pdf]) ::selection {color:#fff;background:#325886}
@@ -124,8 +124,18 @@ body { overflow:hidden; margin:0 }
   }
 }
 #editor .cm-line {padding:0}
-[data-mode=split] #reader .prose {width:calc(100% - 48px)}
-[data-mode=split] #editor .cm-content {width:calc(100% - 72px);margin-left:50px}
+[data-mode=split] #reader:not(.sp-facing) {
+  padding-inline:min(24px,calc((100% - var(--split,50%)) * 0.06));
+  overscroll-behavior-x:contain;
+}
+/* Compensate for CSS zoom so a pinch scales the same lines under the cursor. */
+[data-mode=split] #reader:not(.sp-facing) > .prose {
+  zoom:var(--preview-zoom,1);
+  width:calc(100% * var(--preview-zoom,1));
+}
+[data-mode=split] #editor .cm-content {width:max(60px,calc(100% - 72px));margin-left:50px}
+/* The permanent sidebar replaces the 44px floating outline rail. */
+[data-mode=split] .sp-sidebar #editor .cm-content {width:max(60px,calc(100% - 48px));margin-left:14px}
 #editor .sp-source .cm-content {font:var(--source-size,13px)/var(--source-height,21px) var(--source-face,var(--mono));letter-spacing:0;tab-size:4}
 /* During IME composition decorations are frozen. As soon as marked text
    replaces the empty line's BR, it needs the normal body line height. */
@@ -221,8 +231,8 @@ body { overflow:hidden; margin:0 }
 .prose .math-block {margin:var(--gap) 0;padding-block:4pt}
 .prose .math-block .katex-display {margin:0}
 .sp-block {white-space:normal}
-.prose>:first-child,.sp-block>:first-child {margin-top:0}
-.prose>:last-child,.sp-block>:last-child {margin-bottom:0}
+.prose>:first-child {margin-top:0}
+.prose>:last-child {margin-bottom:0}
 .image-placeholder {font-size:13px;color:var(--muted)}
 .cm-panels {font:13px/1.6 var(--sans);background:var(--surface)!important}
 #editor .cm-panel.cm-search {padding:8px 48px}
@@ -238,7 +248,7 @@ body { overflow:hidden; margin:0 }
   .prose img {max-height:245mm;object-fit:contain}
   .prose thead {display:table-header-group}
 }
-.sp-format:not([hidden]) {
+:is(.sp-format,.sp-object-tools):not([hidden]) {
   position:fixed;z-index:20;display:flex;align-items:center;padding:4px;
   border-radius:13px;user-select:none;
 }
@@ -246,3 +256,36 @@ body { overflow:hidden; margin:0 }
 @media (max-width:570px) {
   [data-mode=split] .sp-format .sp-tool {width:24px}
 }
+
+/* Object selection stays in the editing pane, outside the print styles. */
+#editor .sp-object {cursor:default;border-radius:8px}
+#editor .sp-inline-widget.sp-object {display:inline-block;max-width:100%;vertical-align:middle}
+#editor .sp-nested-block.sp-object {width:calc(100% - 2em);overflow:auto;white-space:normal}
+#editor .sp-inline-widget .math-inline {display:block;max-width:100%;overflow-x:auto;overflow-y:hidden;padding-block:2px}
+#editor .sp-block.sp-object {padding-block:3px}
+#editor .sp-block.sp-object:has(> table) {padding:3px 12px;border:1px solid var(--hair)}
+#editor .sp-block.sp-object:has(> .math-block) {padding:5px 0}
+#editor .sp-object-note {
+  padding:4px 8px;background:var(--inline-bg);color:var(--muted);
+  font:400 12px/1.6 var(--sans);
+}
+#editor .cm-line:has(> .sp-image-line) {text-align:center}
+#editor .cm-line:has(> .sp-image-line img[data-align=left]) {text-align:left}
+#editor .cm-line:has(> .sp-image-line img[data-align=right]) {text-align:right}
+#editor .sp-object.sp-active {
+  outline:1.5px solid color-mix(in srgb,var(--caret) 58%,transparent);outline-offset:2px;
+}
+#editor .sp-object.sp-active .sp-image-handle {opacity:1;pointer-events:auto}
+#editor .sp-object-tools:not([hidden]) {
+  gap:1px;z-index:21;overflow-x:auto;overscroll-behavior:contain;scrollbar-width:none;
+}
+.sp-object-tools .sp-tool {
+  width:auto;min-width:28px;padding-inline:6px;font-size:12px;font-variant-numeric:tabular-nums;
+}
+.sp-object-tools .sp-tool:has(svg):first-child {color:var(--accent)}
+#editor .sp-object-tools.compact:not([hidden]) {
+  width:max-content;max-height:98px;flex-wrap:wrap;justify-content:center;overflow-y:auto;
+}
+#editor .sp-object-tools.compact:has(.sp-divider) {width:170px}
+.sp-object-tools.compact .sp-divider {display:none}
+#editor .cm-editor:has(.sp-object-tools:not([hidden])) .sp-format {display:none}

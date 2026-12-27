@@ -3,15 +3,14 @@ import { styleArticle, type PDFLayout } from "./layout";
 import { pages } from "./pagination";
 import { headings, prepareAcademic } from "./pdfStyle";
 import { prepareProse } from "./prose";
-import { prepareContents, resolveLabels } from "./references";
-import { extractHeadings, renderDocument } from "./render";
+import { pageBreak, prepareContents, resolveLabels } from "./references";
+import type { renderDocument } from "./render";
 
-function frontMatter(article: HTMLElement, layout: PDFLayout) {
+async function originalFront(article: HTMLElement, layout: PDFLayout) {
   const f = layout.format;
-  if (layout.style === "academic") prepareAcademic(article);
-  else if (f?.cover || f?.contentsLevel) headings(article, false);
-  if (f?.cover) {
-    const title = article.querySelector<HTMLElement>(":scope > h1.pdf-title");
+  if (!f?.cover && !f?.contentsLevel) return;
+  const title = await headings(article);
+  if (f.cover) {
     const name = layout.info?.title.trim() || title?.textContent || article.querySelector("h1,h2")?.textContent;
     if (!name) throw Error("请在排版设置里填写封面题名，或在正文添加一个标题。");
     const cover = document.createElement("section");
@@ -36,14 +35,17 @@ function frontMatter(article: HTMLElement, layout: PDFLayout) {
       line.textContent = value;
       cover.append(line);
     }
-    const end = document.createElement("div");
-    end.hidden = true;
-    end.className = "pdf-break";
-    article.prepend(cover, end);
+    article.prepend(cover, pageBreak());
   }
-  if (f?.contentsLevel) prepareContents(article, f.contentsLevel);
+  if (f.contentsLevel) await prepareContents(article, f.contentsLevel);
+}
+
+async function frontMatter(article: HTMLElement, layout: PDFLayout) {
+  const f = layout.format;
+  if (layout.style === "academic") return prepareAcademic(article,layout);
+  await originalFront(article,layout);
   if (f?.chapterLevel)
-    for (const h of article.querySelectorAll<HTMLElement>(":scope > :is(h1,h2):not(.pdf-title)")) {
+    for (const h of article.querySelectorAll<HTMLElement>(":scope > :is(h1,h2):not(.pdf-title,[data-front])")) {
       if (Number(h.tagName[1]) <= f.chapterLevel) h.dataset.chapter = "true";
     }
 }
@@ -80,26 +82,27 @@ async function images(article: HTMLElement, compress: boolean) {
 // font faces, data snapshot, sizing, line breaks, checks and page numbers.
 export async function renderPrint(
   article: HTMLElement,
-  source: string,
+  {html, headings}: Awaited<ReturnType<typeof renderDocument>>,
   layout: PDFLayout,
-  active: () => boolean,
-  html?: string
+  active: () => boolean
 ) {
-  html ??= await renderDocument(source);
   if (!active()) return;
   disposeCharts(article);
   styleArticle(article, layout, true);
   article.dataset.design = layout.style;
   article.dataset.graphHeight = String(Math.floor((layout.heightMM * 96) / 25.4) - 4);
   article.innerHTML = html;
-  prepareProse(article);
+  await prepareProse(article);
+  if (!active()) return;
   if (article.querySelector(".sp-chart-source")) await showCharts(article, true);
   if (!active()) return;
   checkCharts(article, layout.chartPlaceholders);
   if (article.querySelector(".sp-diagram-source")) await (await import("./diagrams")).showDiagrams(article, true);
   if (!active()) return;
-  frontMatter(article, layout);
-  resolveLabels(article);
+  const metadata = await frontMatter(article, layout);
+  if (!active()) return;
+  await resolveLabels(article);
+  if (!active()) return;
   void article.offsetHeight;
   await document.fonts.ready;
   if (!active()) return;
@@ -107,9 +110,16 @@ export async function renderPrint(
   if (!active()) return;
   void article.offsetHeight;
   await document.fonts.ready;
-  if (active()) return pages(article, layout, extractHeadings(source));
+  if (!active()) return;
+  try {
+    const plan = await pages(article, layout, headings, active);
+    if (active()) return { ...plan, ...metadata };
+  } catch (error) {
+    // WebKit can reject a superseded native request before a new render starts.
+    if (active()) throw error;
+  }
 }
-export type LayoutPlan = ReturnType<typeof pages>;
+export type LayoutPlan = Awaited<ReturnType<typeof pages>> & Partial<Awaited<ReturnType<typeof prepareAcademic>>>;
 
 // Quartz clips the drawing, but PDF text extractors may still see WebKit's
 // neighboring paragraph when a fractional edge rounds into the capture.

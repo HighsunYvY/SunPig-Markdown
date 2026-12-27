@@ -6,6 +6,19 @@ struct FileIssue: LocalizedError {
     init(_ note: String) { errorDescription = note }
 }
 
+extension URL {
+    // Foundation can shorten /private/var and /private/tmp back to their
+    // macOS aliases. Expand only those prefixes before O_NOFOLLOW_ANY checks
+    // every component of the document and asset paths.
+    var assetPathForOpen: String {
+        let value = path
+        if value == "/var" || value.hasPrefix("/var/") || value == "/tmp" || value.hasPrefix("/tmp/") {
+            return "/private" + value
+        }
+        return value
+    }
+}
+
 /// A manifest comes from the same parsed Markdown as the reader. Never copy
 /// an entire source directory. A package contains only explicitly listed files.
 struct ProjectAssets: Codable, Sendable {
@@ -28,7 +41,7 @@ struct ProjectAssets: Codable, Sendable {
         guard safe(path), root.isFileURL else { throw FileIssue("仅支持文稿目录内的相对路径。") }
         let url = root.appendingPathComponent(path)
         let flags = O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY
-        let fd = Darwin.open(url.path, flags)
+        let fd = Darwin.open(url.assetPathForOpen, flags)
         guard fd >= 0 else { throw FileIssue("无法打开「\(path)」。请检查相对路径和访问权限。") }
         defer { Darwin.close(fd) }
         var info = stat()
@@ -69,7 +82,7 @@ struct ProjectAssets: Codable, Sendable {
         func rollBack() {
             for (url, original) in created.reversed() {
                 let fd = Darwin.open(
-                    url.deletingLastPathComponent().path,
+                    url.deletingLastPathComponent().assetPathForOpen,
                     O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
                 guard fd >= 0 else { continue }
                 defer { Darwin.close(fd) }
@@ -87,7 +100,7 @@ struct ProjectAssets: Codable, Sendable {
     }
 
     static func attachment(_ url: URL) throws -> Data {
-        let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
+        let fd = Darwin.open(url.assetPathForOpen, O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW_ANY)
         guard fd >= 0 else { throw FileIssue("无法打开「\(url.lastPathComponent)」。") }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? handle.close() }
@@ -111,7 +124,7 @@ struct ProjectAssets: Codable, Sendable {
         guard safe(path) else { throw FileIssue("不支持的资源路径「\(path)」。") }
         let parts = path.components(separatedBy: "/")
         let flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY
-        var directory = Darwin.open(root.path, flags)
+        var directory = Darwin.open(root.assetPathForOpen, flags)
         guard directory >= 0 else { throw FileIssue("无法写入文稿目录。") }
         defer { Darwin.close(directory) }
         for part in parts.dropLast() {

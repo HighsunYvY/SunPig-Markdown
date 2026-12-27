@@ -1,4 +1,4 @@
-export type PrintFormat = {
+type PrintFormat = {
   style: "original" | "academic";
   margins: { top: number; right: number; bottom: number; left: number };
   pageNumber: "automatic" | "right" | "center" | "hidden";
@@ -36,17 +36,19 @@ export type PDFLayout = {
 };
 
 const family = (name: string) => (name ? '"' + name.replace(/["\\\r\n]/g, "") + '", ' : "");
-function fonts(f: PrintFormat, academic: boolean) {
+export function fonts(f: PrintFormat, academic: boolean, heading = false) {
   // A custom CJK family may contain Latin glyphs too. Keep the selected
   // Latin face first and preserve the built-in fallback stack after both.
-  const latin = family(f.english) || (academic ? "KaTeX_Main, " : '"OpenAI Sans", ');
-  return (
-    latin +
-    family(f.chinese) +
-    (academic
-      ? '"FZShuSong-Z01","Songti SC","STSong",serif'
-      : '-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif')
-  );
+  if (document.documentElement.dataset.platform === "windows") {
+    const latin = family(f.english) + (academic ? '"Times New Roman", ' : '"Segoe UI", ');
+    const chosen = latin + family(f.chinese);
+    if (!academic) return chosen + '"Microsoft YaHei","Microsoft YaHei UI",sans-serif';
+    return chosen + (heading ? '"SimHei","Microsoft YaHei",sans-serif' : '"SimSun","Microsoft YaHei",serif');
+  }
+  const latin = family(f.english) || (academic ? '"Times New Roman", ' : '"OpenAI Sans", ');
+  const chosen = latin + family(f.chinese);
+  if (!academic) return chosen + '-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif';
+  return chosen + (heading ? '"Heiti SC","PingFang SC",sans-serif' : '"Songti SC","STSong",serif');
 }
 
 export function screenLayout(reader: HTMLElement, layout: PDFLayout) {
@@ -54,12 +56,14 @@ export function screenLayout(reader: HTMLElement, layout: PDFLayout) {
   root.setProperty("--paper-width", layout.widthMM + "mm");
   root.setProperty("--paper-height", layout.heightMM + "mm");
   root.setProperty("--source-face", family(layout.sourceFont || "") + "var(--mono)");
-  const pdf = document.documentElement.dataset.mode === "pdf";
+  const mode = document.documentElement.dataset.mode;
+  const pdf = mode === "pdf";
   const f = layout.format;
   const zoom = pdf ? 1 : layout.zoom || 1;
   // Zoom is for reading and source text only. Never change the coordinate
   // system CodeMirror uses to find the IME window or the insertion caret.
-  reader.style.zoom = String(zoom);
+  // Split view magnifies only the preview content, never the flex pane itself.
+  reader.style.zoom = mode === "split" ? "1" : String(zoom);
   root.setProperty("--source-size", 13 * zoom + "px");
   root.setProperty("--source-height", 21 * zoom + "px");
   for (const element of [reader, document.getElementById("editor")!]) {
@@ -88,6 +92,7 @@ export function styleArticle(article: HTMLElement, layout: PDFLayout, print: boo
     "--indent",
     "--align",
     "--bold-serif",
+    "--academic-heading",
   ])
     article.style.removeProperty(key);
   article.classList.remove("sp-formatted", "sp-tight");
@@ -96,10 +101,13 @@ export function styleArticle(article: HTMLElement, layout: PDFLayout, print: boo
   article.classList.toggle("sp-tight", f.compactTable);
   const style = article.style;
   style.fontFamily = fonts(f, academic);
-  if (academic && (f.chinese || f.english)) style.setProperty("--bold-serif", fonts(f, true));
+  if (academic && (f.chinese || f.english || document.documentElement.dataset.platform === "windows")) {
+    style.setProperty("--bold-serif", style.fontFamily);
+    style.setProperty("--academic-heading", fonts(f, true, true));
+  }
   style.fontSize = f.points + "pt";
-  style.lineHeight = (f.leading || (academic ? 1.6 : 24 / 14)) * f.points + "pt";
-  style.setProperty("--head-factor", String((f.headingScale * f.points) / (academic ? 11 : 10.5)));
+  style.lineHeight = (f.leading || (academic ? 20 / 12 : 24 / 14)) * f.points + "pt";
+  style.setProperty("--head-factor", String((f.headingScale * f.points) / (academic ? 12 : 10.5)));
   style.setProperty("--paragraph-before", f.paragraphBefore + "pt");
   style.setProperty("--paragraph-after", f.paragraphAfter + "pt");
   style.setProperty("--indent", f.indent ? "2em" : "0");

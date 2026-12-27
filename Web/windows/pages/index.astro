@@ -1,0 +1,26 @@
+---
+import "../../src/theme.css";
+import "../../src/windows/shell.css";
+---
+<!doctype html>
+<html lang="zh-CN" data-mode="live" data-platform="windows">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SunPig Markdown</title>
+  </head>
+  <body>
+    <header id="win-titlebar" aria-label="文稿工具栏"></header>
+    <div id="win-main">
+      <aside id="win-sidebar" hidden></aside>
+      <main id="workspace" inert>
+        <section id="editor"></section>
+        <section id="reader" aria-label="阅读预览"><article class="prose"></article></section>
+      </main>
+    </div>
+    <div id="win-toast" role="status" hidden></div>
+    <div id="win-import" role="status" hidden>正在导入图片…</div>
+    <script src="../../src/windows/bootstrap.ts"></script>
+  </body>
+</html>

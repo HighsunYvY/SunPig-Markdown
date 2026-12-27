@@ -1,0 +1,33 @@
+/* Continuous Academic uses the print typography on a flexible column. */
+#reader[data-pdf=academic] {
+  color-scheme:light;background:white;--ink:#181818;--text:#282828;--muted:#686868;
+  --surface:white;--code-ink:#24292e;--hair:#0002;--rule:#ccc;--inline-bg:#f0f0f0;--quote:#ccc;--accent:#0069d9;
+}
+#reader[data-pdf=academic] .prose .math-block {overflow-x:auto}
+#reader[data-pdf=academic] .prose table {max-width:100%}
+[data-mode=split] #reader .prose :is(p,li,dt,dd,h1,h2,h3,h4,h5,h6,figcaption,pre) {cursor:text}
+[data-mode=split] #reader .prose :is(td,th,.math-block,.math-inline,.sp-diagram,.sp-chart) {cursor:pointer}
+[data-mode=split] #reader .prose a {cursor:pointer}
+.sp-preview-edit {
+  position:fixed;z-index:14;box-sizing:border-box;padding:6px 33px 6px 9px;
+  border-color:color-mix(in srgb,var(--accent) 55%,transparent);border-radius:10px;
+}
+.sp-preview-edit textarea {
+  box-sizing:border-box;display:block;outline:none;width:100%;min-height:22px;border:0;
+  resize:none;color:var(--ink);caret-color:var(--caret);background:none;white-space:pre-wrap;
+  overflow-wrap:anywhere;margin:0;padding:0;font:13px/1.6 var(--mono);tab-size:4;
+}
+.sp-preview-edit > div {max-height:25vh;overflow:auto;border-top:1px solid var(--hair);margin-top:6px}
+.sp-preview-resize {
+  position:fixed;z-index:13;display:block;border:2px solid white;border-radius:9px;
+  min-width:16px;height:16px;box-sizing:border-box;cursor:nwse-resize;touch-action:none;
+  box-shadow:0 1px 6px #0005;background:var(--accent);color:white;font:11px/1 var(--sans);
+}
+.sp-preview-resize:not(:empty) {padding-inline:4px}
+
+.sp-preview-edit .sp-edit-done {
+  position:absolute;top:6px;right:6px;display:grid;place-items:center;
+  width:22px;height:22px;border-radius:50%;cursor:pointer;color:var(--accent);
+  background:color-mix(in srgb,var(--accent) 12%,transparent);padding:0;border:0;
+}
+.sp-preview-edit .sp-edit-done:enabled:hover {background:var(--accent);color:var(--surface)}

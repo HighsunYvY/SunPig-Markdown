@@ -4,7 +4,32 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import footnotes from "markdown-it-footnote";
 import definitions from "markdown-it-deflist";
-import { widthSuffix } from "./imageSize";
+import { compute, sampleText } from "./layoutBridge";
+import { sizeCache } from "./sizeCache";
+import { formulaLimit } from "./blockSource";
+
+type Delimiter = {open:string; close:string; display:boolean; body:string};
+type Grammar = {math:Delimiter[];reference:string;label:string;directive:string;limit:number};
+export let equationLabel:RegExp, pageDirective:RegExp;
+let reference:RegExp;
+let mathRules:(Delimiter & {pattern:RegExp})[];
+export async function installGrammar() {
+  const rules=await compute<Grammar>("grammar",{});
+  if (rules.limit!==formulaLimit) throw Error("公式引擎与编辑器版本不匹配。");
+  reference=new RegExp(rules.reference,"u");
+  pageDirective=new RegExp(rules.directive);
+  equationLabel=new RegExp(rules.label,"u");
+  mathRules=rules.math.map(d=>({...d,pattern:new RegExp(d.body)}));
+}
+
+export function scanMath(text:string,previousDollar:boolean,inline=false) {
+  const rule=mathRules.find(d=>text.startsWith(d.open));
+  if (!rule || inline && rule.display || previousDollar && rule.open==="$") return;
+  const begin=rule.open.length;
+  const match=rule.pattern.exec(text.slice(begin));
+  if (!match || match[0].length>=formulaLimit) return;
+  return {display:rule.display,body:match[0],begin,length:begin+match[0].length+rule.close.length};
+}
 
 export type Heading = { id?: string; line: number; level: number; title: string; excerpt: string };
 
@@ -20,7 +45,7 @@ md.renderer.rules.footnote_caption = (tokens, i) => "[" + (Number(tokens[i].meta
 // escaped brackets and ordinary Markdown links remain intact.
 md.inline.ruler.before("link", "report_reference", (state, silent) => {
   if (state.linkLevel || !state.src.startsWith("[@", state.pos)) return false;
-  const match = /^\[@((?:fig|tbl|eq|sec|page):[\p{L}\p{N}_.:-]{1,120})\](?![\[(])/u.exec(
+  const match = reference.exec(
     state.src.slice(state.pos, Math.min(state.posMax, state.pos + 132)));
   if (!match) return false;
   if (!silent) state.push("report_reference", "a", 0).content = match[1];
@@ -33,92 +58,86 @@ md.renderer.rules.report_reference = (tokens, i) => {
   return '<a class="sp-reference-link" data-ref="' + id + '" href="#' + href + '">[@' + id + ']</a>';
 };
 
-// Keep image resolution behind the document-scoped native scheme handler. Only
-// the native side knows the file's parent directory and can resolve symlinks.
-function imageURL(src: string): string | null {
-  if (/^data:/i.test(src)) {
-    return src.length <= 2_800_000 && /^data:image\/(?:png|gif|jpe?g|webp);base64,[\w+/]+={0,2}$/i.test(src)
-      ? src : null;
+type Resource = {
+  image?:{label:string;width?:string;align?:string};path?:string;local?:boolean;allowed?:boolean;
+  language?:Language;chart?:string;closed?:boolean;diagram?:boolean;unsupported?:boolean;
+};
+const resources=new WeakMap<Token,Resource>();
+
+async function prepareResources(tokens:Token[]) {
+  const input:Token[]=[];
+  for (const token of tokens) {
+    if (token.type==="fence") input.push(token);
+    for (const child of token.children??[]) if (child.type==="image" || child.type==="link_open") input.push(child);
   }
-  let path: string;
-  try {
-    path = decodeURIComponent(src.split(/[?#]/, 1)[0] ?? "");
-  } catch {
-    return null;
-  }
-  if (!path || path.startsWith("/") || /[:\\\x00-\x1f]/.test(path)) return null;
-  if (path.split("/").some(part => part === "..")) return null;
-  return "sunpig-asset://local/" + encodeURIComponent(path);
+  if (!input.length) return;
+  const items=input.map(t=>t.type==="fence" ?
+    {kind:t.type,text:t.content,info:t.info,lines:t.map && t.map[1]-t.map[0]} :
+    {kind:t.type,text:t.type==="image"?plainText(t):undefined,url:t.attrGet(t.type==="image"?"src":"href")??""});
+  const plan=await compute<Resource[]>("resources",{items});
+  input.forEach((token,i)=>resources.set(token,plan[i]));
 }
 
 md.renderer.rules.image = (tokens, i) => {
   const image = tokens[i]!;
-  const description = plainText(image);
-  const size = widthSuffix.exec(description);
-  const label = size ? description.slice(0, size.index) : description;
-  const align = /\|(left|center|right)$/.exec(label);
-  const alt = escapeHTML(align ? label.slice(0, align.index) : label);
-  const src = imageURL(String(image.attrGet("src") ?? ""));
+  const {label, width: size, align} = resources.get(image)?.image ?? {label:plainText(image)};
+  const alt = escapeHTML(label);
+  const path=resources.get(image)?.path;
+  const src=path && (/^data:/i.test(path)?path:"sunpig-asset://local/"+encodeURIComponent(path));
   if (!src) return '<span class="image-placeholder">[' + (alt || "图片不可用") + "]</span>";
-  const width = size ? ' width="' + size[1] + '"' : "";
-  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '"' + width + (align ? ' data-align="' + align[1] + '"' : "") + '>';
+  const width = size ? ' width="' + size + '"' : "";
+  return '<img src="' + escapeHTML(src) + '" alt="' + alt + '"' + width + (align ? ' data-align="' + align + '"' : "") + '>';
 };
 
 md.renderer.rules.link_open = (tokens, i, options, _env, renderer) => {
   const href = String(tokens[i]!.attrGet("data-local-link") ?? tokens[i]!.attrGet("href") ?? "");
   if (tokens[i]!.info === "auto") tokens[i]!.attrSet("data-autolink", "");
-  // Links never navigate the document's own file origin. The native navigation
-  // delegate handles explicit HTTP(S) and mail links opened by the reader.
-  if (href && !/^(?:#|[a-z][a-z0-9+.-]*:|[\\/])/i.test(href)) {
-    tokens[i].attrSet("data-local-link", href);
-    tokens[i].attrSet("href", "#");
-    return renderer.renderToken(tokens, i, options);
+  const policy=resources.get(tokens[i]);
+  if (policy?.local) {
+    tokens[i].attrSet("data-local-link",href);
+    tokens[i].attrSet("href","#");
   }
-  return /^(?:#|https?:\/\/|mailto:)/i.test(href)
-    ? renderer.renderToken(tokens, i, options) : "<a>";
+  return policy?.allowed ? renderer.renderToken(tokens,i,options) : "<a>";
 };
 
 // With raw HTML disabled, the only markup injected into prose is produced by
 // these fixed render rules, KaTeX (untrusted mode), and Shiki.
 md.inline.ruler.before("escape", "math_inline", (state, silent) => {
   const { src, pos, posMax } = state;
-  const dollar = src[pos] === "$";
-  if (!dollar && !src.startsWith("\\(", pos)) return false;
-  const begin = pos + (dollar ? 1 : 2);
-  if (begin >= posMax || (dollar && (src[pos - 1] === "$" || /[\s$]/.test(src[begin]!)))) return false;
-  for (let p = begin; p < Math.min(posMax, begin + 16_384) && src[p] !== "\n"; ++p) {
-    if (dollar ? src[p] === "$" : src.startsWith("\\)", p)) {
-      if (p === begin || (dollar && (/\s/.test(src[p - 1]!) || /[\d$]/.test(src[p + 1] ?? "")))) return false;
-      if (!silent) state.push("math_inline", "span", 0).content = src.slice(begin, p);
-      state.pos = p + (dollar ? 1 : 2);
-      return true;
-    }
-    if (src[p] === "\\") ++p;
+  if (src[pos]!=="$" && src[pos]!=="\\") return false;
+  const match=scanMath(src.slice(pos,Math.min(src.length,pos+formulaLimit+5)),src[pos-1]==="$",true);
+  if (!match || pos+match.length>posMax) return false;
+  if (!silent) {
+    const token=state.push("math_inline","span",0);
+    token.content=match.body;
+    token.meta={begin:pos+match.begin};
   }
-  return false;
+  state.pos += match.length;
+  return true;
 });
 
-// A single, top-level comment can request a PDF break. Code examples,
-// quoted text and arbitrary HTML remain literal Markdown content.
-md.block.ruler.before("fence", "page_break", (state, start, _end, silent) => {
+md.block.ruler.before("fence", "page_control", (state, start, _end, silent) => {
   if (state.level || state.sCount[start]! >= 4) return false;
   const from = state.bMarks[start]! + state.tShift[start]!;
-  if (state.src.charCodeAt(from) !== 60 ||
-      state.src.slice(from, state.eMarks[start]).trimEnd() !== "<!-- pagebreak -->") return false;
+  if (state.src.charCodeAt(from) !== 60) return false;
+  const match = pageDirective.exec(state.src.slice(from, state.eMarks[start]).trimEnd());
+  if (!match) return false;
   if (silent) return true;
-  const token = state.push("page_break", "div", 0);
+  const token = state.push("page_control", "div", 0);
+  token.content = match[1];
   token.block = true;
   token.map = [start, start + 1];
   state.line = start + 1;
   return true;
 }, { alt: ["paragraph"] });
-md.renderer.rules.page_break = () => '<div class="pdf-break" hidden></div>\n';
+md.renderer.rules.page_control = (tokens, i) =>
+  tokens[i].content === "pagebreak" ? '<div class="pdf-break" hidden></div>\n' : "";
 
 md.block.ruler.before("fence", "math_block", (state, start, end, silent) => {
   if (state.sCount[start]! - state.blkIndent >= 4) return false;
   const line = (n: number) => state.src.slice(state.bMarks[n]! + state.tShift[n]!, state.eMarks[n]);
   const first = line(start).trimEnd();
-  const closer = first.startsWith("$$") ? "$$" : first.startsWith("\\[") ? "\\]" : "";
+  const closer=mathRules.find(d=>d.display && first.startsWith(d.open))?.close;
   if (!closer) return false;
   let last = start;
   let content = "";
@@ -143,24 +162,12 @@ md.block.ruler.before("fence", "math_block", (state, start, end, silent) => {
   return true;
 }, { alt: ["paragraph", "reference", "blockquote", "list"] });
 
-// A size bound matters more than the number of entries for a long
-// report with code listings. Never retain the generated HTML of huge blocks.
-const fragments = new Map<string, string>();
-let cachedUnits = 0;
+const fragments = sizeCache<string>({entries: 512, total: 1_000_000, perEntry: 180_000});
 function cached(key: string, render: () => string): string {
   const hit = fragments.get(key);
   if (hit !== undefined) return hit;
   const result = render();
-  const size = key.length + result.length;
-  if (size > 180_000) return result;
-  while (cachedUnits + size > 1_000_000 || fragments.size >= 512) {
-    const first = fragments.keys().next().value;
-    if (first === undefined) break;
-    cachedUnits -= first.length + fragments.get(first)!.length;
-    fragments.delete(first);
-  }
-  fragments.set(key, result);
-  cachedUnits += size;
+  fragments.add(key, result);
   return result;
 }
 
@@ -173,7 +180,7 @@ export function renderFormula(source: string, displayMode: boolean): string {
 
 function formula(source: string, displayMode: boolean): string {
   const fallback = () => "<code>" + escapeHTML(source) + "</code>";
-  if (source.length > 16_384) return fallback();
+  if (source.length > formulaLimit) return fallback();
   return cached((displayMode ? "display:" : "math:") + source, () => {
     try {
       return renderFormula(source, displayMode);
@@ -186,8 +193,8 @@ md.renderer.rules.math_inline = (tokens, i) =>
   '<span class="math-inline">' + formula(tokens[i]!.content, false) + "</span>";
 md.renderer.rules.math_block = (tokens, i) => {
   const body = tokens[i].content;
-  const key = /\\label\{(eq:[\p{L}\p{N}_.-]{1,112})\}\s*$/u.exec(body);
-  return '<div class="math-block"' + sourceLine(tokens[i]) +
+  const key = equationLabel.exec(body);
+  return '<div class="math-block"' + md.renderer.renderAttrs(tokens[i]) +
     (key ? ' id="' + key[1] + '"' : "") + ">" + formula(key ? body.slice(0, key.index) : body, true) + "</div>\n";
 };
 
@@ -210,16 +217,9 @@ const grammars = {
 };
 export const languages = Object.keys(grammars);
 type Language = keyof typeof grammars;
-const aliases = new Map<string, Language>([
-  ["js", "javascript"], ["ts", "typescript"], ["py", "python"], ["yml", "yaml"],
-  ["zsh", "shellscript"], ["sh", "shellscript"], ["shell", "shellscript"],
-  ["bash", "shellscript"], ["c++", "cpp"], ["rs", "rust"], ["golang", "go"],
-]);
-
-function language(info: string, content: string): Language | undefined {
-  if (content.length > 32_768 || content.split("\n").some(line => line.length > 2048)) return;
-  const name = info.trim().split(/\s+/, 1)[0]?.toLowerCase() ?? "";
-  return aliases.get(name) ?? (Object.hasOwn(grammars, name) ? name as Language : undefined);
+function language(token:Token) {
+  const name=resources.get(token)?.language;
+  return name && Object.hasOwn(grammars,name) ? name : undefined;
 }
 
 async function loadHighlighter() {
@@ -249,36 +249,19 @@ function loadLanguage(lang: Language): Promise<void> {
   return request;
 }
 
-// Editor widgets render synchronously. The caller can invalidate just those
-// visible widgets after a local grammar finishes loading.
-export async function warmCode(source: string): Promise<boolean> {
-  const info = /^[ \t]{0,3}(?:\x60{3,}|~{3,})([^\r\n]+)/.exec(source)?.[1];
-  const lang = info && language(info, source);
-  if (!lang || loaded.has(lang)) return false;
-  await loadLanguage(lang);
-  return loaded.has(lang);
-}
-
-function sourceLine(token: Token): string {
-  return token.map ? ' data-line="' + (token.map[0] + 1) + '"' : "";
-}
-
 md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
   const token = tokens[i]!;
   const code = token.content.replace(/\n$/, "");
-  if (token.type === "fence" && /^mermaid$/i.test(token.info.trim()) && token.map &&
-      token.map[1] - token.map[0] === 2 + (token.content ? code.split("\n").length : 0)) {
-    return '<template class="sp-diagram-source"' + sourceLine(token) + '>' + escapeHTML(code) + '</template>\n';
+  const attrs = md.renderer.renderAttrs(token);
+  const resource=resources.get(token);
+  if (resource?.diagram) {
+    return '<template class="sp-diagram-source"' + attrs + '>' + escapeHTML(code) + '</template>\n';
   }
-  const chart = token.type === "fence" && /^chart(?:\s+([a-z]+))?$/.exec(token.info.trim());
-  // markdown-it also accepts an unclosed fence at EOF. Keep the unfinished
-  // block readable as code rather than consuming the rest of the report.
-  if (chart && token.map && token.map[1] - token.map[0] === 2 +
-      (token.content ? code.split("\n").length : 0)) {
-    return '<template class="sp-chart-source" data-kind="' + (chart[1] ?? "") + '"' +
-      sourceLine(token) + ">" + escapeHTML(code) + "</template>\n";
+  if (resource?.chart!=null) {
+    return '<template class="sp-chart-source" data-kind="' + resource.chart + '"' +
+      attrs + ">" + escapeHTML(code) + "</template>\n";
   }
-  const lang = token.type === "fence" ? language(token.info, code) : undefined;
+  const lang = language(token);
   const plain = () => "<pre><code>" + escapeHTML(code) + "</code></pre>";
   let html: string;
   if (lang && highlighter && loaded.has(lang)) {
@@ -297,9 +280,9 @@ md.renderer.rules.fence = md.renderer.rules.code_block = (tokens, i) => {
     html = plain();
   }
   const fence = token.type === "fence" ? " data-fence" : "";
-  const unsupported = token.type === "fence" && /^(?:chart|mermaid)\b/i.test(token.info.trim())
+  const unsupported = resource?.unsupported
     ? ' data-unsupported="图表围栏未闭合或类型写法有误，已保留源码"' : "";
-  return html.replace(/^<pre\b/, "<pre" + fence + unsupported + sourceLine(token)) + "\n";
+  return html.replace(/^<pre\b/, "<pre" + fence + unsupported + attrs) + "\n";
 };
 
 md.renderer.rules.task_marker = (tokens, i) =>
@@ -317,136 +300,117 @@ function plainText(token: Token): string {
 
 // Horizontal rules can surround prose. Only hide a valid, nonempty YAML
 // mapping with text keys. Inspect the syntax tree without expanding aliases.
-function looksLikeMetadata(block: string): boolean {
-  try {
-    const { contents, errors, warnings } = parseDocument(block);
-    return !errors.length && !warnings.length && isMap(contents) && contents.items.length > 0 &&
-      contents.items.every(({ key }) => isScalar(key) && typeof key.value === "string" && key.value.trim().length > 0);
-  } catch {
-    return false;
-  }
-}
-
-// Replace metadata with blank lines so all subsequent source positions remain
-// valid in the editor, outline, rendered article and print preview.
-function withoutFrontMatter(source: string): string {
+async function withoutFrontMatter(source:string) {
   const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  if (!/^---[ \t]*\n/.test(text)) return text;
-  const closing = /^(?:---|\.\.\.)[ \t]*$/gm;
-  const start = text.indexOf("\n") + 1;
-  closing.lastIndex = start;
-  const match = closing.exec(text);
-  if (!match || !looksLikeMetadata(text.slice(start, match.index))) return text;
-  return text.slice(0, closing.lastIndex).replace(/[^\n]+/g, "") + text.slice(closing.lastIndex);
+  if (!text.startsWith("---")) return text;
+  const span=await compute<{start:number;end:number;after:number;lines:number}|null>("frontSpan",text);
+  if (!span) return text;
+  const block = text.slice(span.start,span.end);
+  let metadata;
+  try { metadata = parseDocument(block); } catch { return text; }
+  const {contents,errors,warnings} = metadata;
+  const keys = isMap(contents) ? contents.items.map(({key})=>
+    isScalar(key) && typeof key.value === "string" ? key.value : null) : [];
+  const lines = await compute<number>("frontMatter",{keys,valid:!errors.length && !warnings.length,
+    lines:span.lines});
+  return lines ? "\n".repeat(lines)+text.slice(span.after) : text;
 }
 
-function parse(text: string) {
+type Lines = {first: number; last: number};
+type PageBlock = Lines & {figure: boolean; marker?: number; unfinished: boolean};
+
+type Counts = {han:number; words:number; characters:number};
+type Analysis = {
+  blocks: PageBlock[]; groups: Lines[]; stats: Counts;
+  headings: (Heading & {id:string; end:number})[];
+  annotations: {index:number; id?:string; duplicate?:string; placement?:string;
+    group?:number; trimStart?:number; trimEnd?:number; task?:string}[];
+};
+
+async function tokenize(text:string) {
   const tokens = md.parse(text, {});
-  const headings: Heading[] = [];
-  const anchors = new Map<string, number>();
-  let current: Heading | undefined;
-  for (let i = 0; i < tokens.length; ++i) {
-    const token = tokens[i]!;
-    if (token.map && token.block && token.nesting !== -1 && token.type !== "inline") {
+  for (const token of tokens) {
+    if (token.map && token.block && token.nesting !== -1 && token.type !== "inline")
       token.attrSet("data-line", String(token.map[0] + 1));
-    }
-    if (token.type === "heading_open" && token.map) {
-      const inline = tokens[i + 1]!;
-      const last = inline.children?.at(-1);
-      const explicit = last?.type === "text" && /\s+\{#(sec:[\p{L}\p{N}_.-]{1,112})\}\s*$/u.exec(last.content);
-      if (explicit && last) last.content = last.content.slice(0, explicit.index);
-      const title = plainText(inline);
-      const line = token.map[0] + 1;
-      const slug = (explicit && explicit[1]) || title.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s_-]/gu, "").replace(/\s+/g, "-") || "section";
-      let id = slug, suffix = anchors.get(slug) ?? 0;
-      while (anchors.has(id)) id = slug + "-" + ++suffix;
-      anchors.set(slug, suffix);
-      if (id !== slug) {
-        anchors.set(id, 0);
-        if (explicit) token.attrSet("data-duplicate-label", explicit[1]);
-      }
-      token.attrSet("id", id);
-      current = { id, line, level: Number(token.tag.slice(1)), title, excerpt: "" };
-      headings.push(current);
-    }
-    if (token.type !== "inline" || tokens[i - 1]?.type !== "paragraph_open") continue;
-    const first = token.children?.[0];
-    if (tokens[i - 2]?.type === "list_item_open" && first?.type === "text") {
-      const match = /^\[([ xX])\](?:[ \t\n]+|$)/.exec(token.content) &&
-        /^\[([ xX])\](?:\s+|$)/.exec(first.content);
-      if (match) {
-        tokens[i - 2]!.attrJoin("class", "task-list-item");
-        first.content = first.content.slice(match[0].length);
-        const marker = new MarkdownIt.Token("task_marker", "input", 0);
-        marker.content = match[1]!;
-        token.children!.unshift(marker);
-      }
-    }
-    if (current && !current.excerpt) {
-      const text = plainText(token);
-      current.excerpt = text.length > 120 ? Array.from(text.slice(0, 121)).slice(0, 119).join("") + "…" : text;
+  }
+  await prepareResources(tokens);
+  return tokens;
+}
+
+async function parse(source:string) {
+  const text = await withoutFrontMatter(source);
+  const tokens = await tokenize(text), events = [];
+  for (const [index, token] of tokens.entries()) {
+    const next = tokens[index + 1], kind = token.type;
+    const inline = next?.type === "inline" ? next : undefined;
+    if (!inline && (!token.map || !token.block || token.nesting < 0 || kind === "inline")) continue;
+    events.push({
+      index, kind, first:(token.map?.[0] ?? 0)+1, last:token.map?.[1] ?? 0,
+      top:!!token.map && token.level === 0,
+      level:kind === "heading_open" ? Number(token.tag.slice(1)) : undefined,
+      info:kind === "fence" ? token.info : undefined,
+      closed:kind === "fence" ? resources.get(token)?.closed : undefined,
+      item:kind === "paragraph_open" && tokens[index-1]?.type === "list_item_open",
+      content:kind === "page_control" ? token.content : inline ? sampleText(inline.content,4) : undefined,
+      runs:inline?.children?.map(t=>({type:t.type, text:t.type==="image" ? plainText(t) : t.content,
+        auto:t.info==="auto" || undefined, nesting:!!t.nesting || undefined}))
+    });
+  }
+  const plan = await compute<Analysis>("document", {tokens:events, lines:text.split("\n").length});
+  for (const a of plan.annotations) {
+    const t = tokens[a.index], children = tokens[a.index+1]?.children;
+    if (a.id) t.attrSet("id", a.id);
+    if (a.duplicate) t.attrSet("data-duplicate-label", a.duplicate);
+    if (a.group) t.attrSet("data-keep-group", String(a.group));
+    if (a.placement) t.attrSet("data-placement", a.placement);
+    const last = children?.at(-1);
+    if (last && a.trimEnd) last.content = last.content.slice(0,-a.trimEnd);
+    if (children && a.task) {
+      tokens[a.index-1].attrJoin("class","task-list-item");
+      children[0].content = children[0].content.slice(a.trimStart);
+      const marker = new MarkdownIt.Token("task_marker","input",0);
+      marker.content = a.task;
+      children.unshift(marker);
     }
   }
-  return { tokens, headings };
+  return {tokens,plan};
 }
 
 let previous: { source: string; parsed: ReturnType<typeof parse> } | undefined;
 function documentFor(source: string) {
-  if (!previous || previous.source !== source) previous = { source, parsed: parse(withoutFrontMatter(source)) };
+  if (!previous || previous.source !== source) previous = { source, parsed: parse(source) };
   return previous.parsed;
 }
 
-export function extractHeadings(source: string): Heading[] {
-  return documentFor(source).headings;
+// The same tokens that produced data-line identify the source range. In
+// particular, a table or a fence may span several printed pages.
+export async function previewBlock(source: string, line: number, kind: "inline" | "fence" | "math_block" | "table_open") {
+  const {tokens} = await documentFor(source);
+  const token = tokens.find(t => t.type === kind && t.map?.[0] === line - 1);
+  if (!token?.map || kind === "fence" && !resources.get(token)?.closed) return;
+  return { last: token.map[1], content: token.content, children: token.children };
 }
 
-export function plainStats(text: string) {
-  let han = 0, words = 0, characters = 0;
-  let inWord = false, joined = false;
-  for (const ch of text) {
-    if (/\s/u.test(ch)) { inWord = false; continue; }
-    characters++;
-    if (/\p{Script=Han}/u.test(ch)) {
-      han++;
-      inWord = false;
-    } else if (/[\p{L}\p{N}]/u.test(ch)) {
-      if (!inWord) words++;
-      inWord = true;
-      joined = false;
-    } else if (inWord && !joined && /['’.-]/u.test(ch)) {
-      joined = true; // Keep don't, U.S., and well-known together.
-    } else if (!/\p{M}/u.test(ch)) inWord = false;
-  }
-  return {han, words, characters};
+export async function layoutBlocks(source:string) { return (await documentFor(source)).plan; }
+export function plainStats(text:string) { return compute<Counts>("counts",text); }
+export async function writingStats(source:string, selection = false) {
+  return (await (selection ? parse(source) : documentFor(source))).plan.stats;
 }
 
-export function writingStats(source: string, selection = false) {
-  const {tokens} = selection ? parse(withoutFrontMatter(source)) : documentFor(source);
-  const parts: string[] = [];
-  for (const token of tokens) {
-    if (token.type !== "inline" || !token.children) continue;
-    let address = false;
-    for (const child of token.children) {
-      if (child.type === "link_open") address = child.info === "auto";
-      else if (child.type === "link_close") address = false;
-      else if (!address && (child.type === "text" || child.type === "code_inline")) parts.push(child.content);
-      else if (!child.nesting) parts.push(" ");
-    }
-    parts.push(" "); // Separate paragraphs and table cells, but not inline emphasis.
-  }
-  return plainStats(parts.join(""));
+export async function renderBlock(source:string) {
+  return paint(await tokenize(source));
 }
 
-export function renderBlock(source: string): string {
-  return md.renderer.render(parse(source).tokens, md.options, {});
+export async function renderDocument(source:string) {
+  const {tokens, plan} = await documentFor(source);
+  return {html: await paint(tokens), headings: plan.headings};
 }
 
-export async function renderDocument(source: string): Promise<string> {
-  const { tokens } = documentFor(source);
+async function paint(tokens:Token[]) {
   const needed = new Set<Language>();
   for (const token of tokens) {
     if (token.type !== "fence") continue;
-    const lang = language(token.info, token.content);
+    const lang = language(token);
     if (lang) needed.add(lang);
   }
   if (needed.size) await Promise.all(Array.from(needed, loadLanguage));

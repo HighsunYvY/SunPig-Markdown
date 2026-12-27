@@ -9,26 +9,82 @@ private struct WebSurface: NSViewRepresentable {
     func updateNSView(_ nsView: WKWebView, context: Context) {}
 }
 
+private struct PreviewZoomControls: View {
+    @ObservedObject var editor: EditorSession
+
+    var body: some View {
+        let percentage = "\(Int((editor.previewZoom * 100).rounded()))%"
+        HStack(spacing: 0) {
+            Button { editor.stepPreviewZoom(-1) } label: {
+                Image(systemName: "minus").frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .disabled(editor.nextPreviewZoom(-1) == nil)
+            .help("缩小右栏预览 (⌘−)").accessibilityLabel("缩小右栏预览")
+            Button { editor.stepPreviewZoom(0) } label: {
+                Text(percentage)
+                    .monospacedDigit().frame(width: 48, height: 28).contentShape(Rectangle())
+            }
+            .help(editor.report.facing ? "恢复适合栏宽 (⌘0)" : "恢复预览原始大小 (⌘0)")
+            .accessibilityLabel("恢复右栏预览缩放")
+            .accessibilityValue(percentage)
+            Button { editor.stepPreviewZoom(1) } label: {
+                Image(systemName: "plus").frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .disabled(editor.nextPreviewZoom(1) == nil)
+            .help("放大右栏预览 (⌘+)").accessibilityLabel("放大右栏预览")
+        }
+        .buttonStyle(.plain)
+        .font(.callout.weight(.medium))
+        .padding(.horizontal, 4)
+        .glassEffect(.regular, in: Capsule())
+    }
+}
+
 private struct Workspace: View {
+    private static let minimumWritingWidth: CGFloat = 510
+    private static let dividerWidth: CGFloat = 8
     @ObservedObject var editor: EditorSession
     @ObservedObject var navigation: PDFNavigation
     @State private var showImportProgress = false
+    @AppStorage("workspace.sidebarWidth") private var sidebarWidth = WorkspaceSidebar.defaultWidth
+    @GestureState private var dragOffset: CGFloat = 0
 
     var body: some View {
-        if editor.showFolder, let root = editor.projectRoot {
-            HSplitView {
-                ManuscriptFolder(root: root, current: editor.document?.fileURL,
-                    close: { editor.showFolder = false }, choose: editor.chooseProject)
-                    .id(root)
+        GeometryReader { proxy in
+            let available = proxy.size.width - Self.minimumWritingWidth - Self.dividerWidth
+            let clamp: (CGFloat) -> CGFloat = { max(WorkspaceSidebar.minimumWidth, min(available, $0)) }
+            let width = clamp(sidebarWidth)
+            HStack(spacing: 0) {
+                if editor.sidebarVisible {
+                    WorkspaceSidebar(editor: editor, navigation: navigation)
+                        .frame(width: clamp(width + dragOffset))
+                    Divider().frame(width: Self.dividerWidth).contentShape(Rectangle())
+                        .pointerStyle(.columnResize)
+                        .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                            .updating($dragOffset) { value, offset, _ in offset = value.translation.width }
+                            .onEnded { sidebarWidth = clamp(width + $0.translation.width) })
+                        .onTapGesture(count: 2) { sidebarWidth = WorkspaceSidebar.defaultWidth }
+                        .help("拖动调整导航栏宽度，双击还原")
+                        .accessibilityLabel("导航栏宽度")
+                        .accessibilityValue("\(Int(width)) 点")
+                        .accessibilityAdjustableAction {
+                            sidebarWidth = clamp(width + ($0 == .increment ? 12 : -12))
+                        }
+                }
                 writingSurface
             }
-        } else { writingSurface }
+        }
+        .frame(minWidth: Self.minimumWritingWidth + (editor.sidebarVisible ? WorkspaceSidebar.minimumWidth + Self.dividerWidth : 0),
+               minHeight: 370)
     }
 
     private var writingSurface: some View {
         ZStack {
             WebSurface(web: editor.webView)
                 .allowsHitTesting(editor.mode != .pdf)
+                .onChange(of: editor.ready && editor.sidebarVisible, initial: true) { _, visible in
+                    editor.call("document.body.classList.toggle('sp-sidebar', visible)", ["visible": visible])
+                }
             if editor.mode == .pdf {
                 if let pdf = editor.preview {
                     PDFSurface(pdf: pdf, navigation: navigation)
@@ -43,11 +99,11 @@ private struct Workspace: View {
                     .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
-            WaveOutline(entries: editor.headings, currentLine: editor.mode == .pdf ? navigation.line : editor.currentLine,
-                        overPaper: editor.mode == .pdf && navigation.outlineOverPaper,
-                        showIndex: $editor.showIndex, onJump: { editor.jump($0) })
-                .opacity((editor.mode == .pdf && editor.preview == nil) || editor.tableEditing ? 0 : 1)
-                .allowsHitTesting((editor.mode != .pdf || editor.preview != nil) && !editor.tableEditing)
+            if !editor.sidebarVisible && !editor.blockEditing && !editor.missingPDFPreview {
+                WaveOutline(entries: editor.headings, currentLine: editor.mode == .pdf ? navigation.line : editor.currentLine,
+                            overPaper: editor.mode == .pdf && navigation.outlineOverPaper,
+                            showIndex: $editor.showIndex, bookmarks: $editor.outlineBookmarks, onJump: { editor.jump($0) })
+            }
             if let error = editor.errorText {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(error).lineLimit(6).textSelection(.enabled)
@@ -58,9 +114,9 @@ private struct Workspace: View {
                     HStack {
                         Button("关闭") {
                             editor.errorText = nil
-                            if editor.mode == .pdf && editor.preview == nil { editor.cancelPrint() }
+                            if editor.missingPDFPreview { editor.cancelPrint() }
                         }
-                        if !editor.ready || (editor.mode == .pdf && editor.preview == nil) {
+                        if !editor.ready || editor.missingPDFPreview {
                             Button("重试", action: editor.retryRendering)
                         }
                         if let line = editor.errorLine, editor.ready {
@@ -84,9 +140,12 @@ private struct Workspace: View {
                 PDFControls(navigation: navigation, count: pdf.pageCount, issues: editor.pdfIssues,
                             tail: editor.pdfTail, compact: editor.toggleCompactTail, edit: editor.editFromPDF)
                     .padding(.trailing, 16).padding(.bottom, 14)
-            } else if editor.mode != .pdf, !editor.tableEditing, let stats = editor.stats {
-                StatisticsButton(editor: editor, total: stats)
-                    .padding(.trailing, 16).padding(.bottom, 14)
+            } else if editor.mode != .pdf, !editor.blockEditing {
+                HStack(spacing: 8) {
+                    if let stats = editor.stats { StatisticsButton(editor: editor, total: stats) }
+                    if editor.mode == .split { PreviewZoomControls(editor: editor) }
+                }
+                .padding(.trailing, 16).padding(.bottom, 14)
             }
         }
         .overlay(alignment: .bottom) {
@@ -106,7 +165,7 @@ private struct Workspace: View {
             do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
             showImportProgress = true
         }
-        .frame(minWidth: 510, minHeight: 370)
+        .frame(minWidth: Self.minimumWritingWidth, minHeight: 370)
     }
 }
 
@@ -115,6 +174,9 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     private let editor: EditorSession
     private let insertItem = NSMenuToolbarItem(itemIdentifier: .init("insert"))
     private let modeItem = NSMenuToolbarItem(itemIdentifier: .init("mode"))
+    private let sidebarItem = NSToolbarItem(itemIdentifier: .init("sidebar"))
+    private let workspaceItem = NSToolbarItem(itemIdentifier: .init("workspace"))
+    private let previewItem = NSToolbarItem(itemIdentifier: .init("preview"))
     private let backItem = NSToolbarItem(itemIdentifier: .init("back"))
     private let paperItem = NSToolbarItem(itemIdentifier: .init("paper"))
     private let appearanceItem = NSMenuToolbarItem(itemIdentifier: .init("appearance"))
@@ -125,8 +187,12 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     private let styleItem = NSToolbarItem(itemIdentifier: .init("pdfStyle"))
     private lazy var styleControl = NSSegmentedControl(labels: PDFStyle.allCases.map(\.title),
         trackingMode: .selectOne, target: self, action: #selector(changeStyle(_:)))
+    private let flowItem = NSToolbarItem(itemIdentifier: .init("previewFlow"))
+    private lazy var flowControl = NSSegmentedControl(labels: ["连续", "分页"],
+        trackingMode: .selectOne, target: self, action: #selector(changeFlow(_:)))
     private var items: [NSToolbarItem] {
-        [indexItem, backItem, insertItem, modeItem, paperItem, appearanceItem, settingsItem, pdfItem, styleItem]
+        [sidebarItem, workspaceItem, previewItem, indexItem, backItem, insertItem, modeItem,
+         paperItem, appearanceItem, settingsItem, pdfItem, styleItem, flowItem]
     }
 
     init(_ editor: EditorSession) {
@@ -142,6 +208,13 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         window.toolbarStyle = .unified
         window.titlebarSeparatorStyle = .none
         window.minSize = NSSize(width: 540,height: 420)
+        configure(sidebarItem, "导航侧栏", "sidebar.left", #selector(toggleSidebar(_:)))
+        configure(workspaceItem, "三栏工作区", "rectangle.split.3x1", #selector(showWorkspace(_:)))
+        workspaceItem.toolTip = "三栏工作区 (⌘6)"
+        configure(previewItem, "右侧预览", "sidebar.right", #selector(togglePreview(_:)))
+        sidebarItem.visibilityPriority = .high
+        workspaceItem.visibilityPriority = .high
+        previewItem.visibilityPriority = .high
         configure(indexItem, "章节索引", "list.bullet.indent", #selector(showOutline(_:)))
         configure(backItem, "返回上一处", "chevron.left", #selector(goBack(_:)))
         configure(paperItem, "切换纸张宽度", "doc", #selector(togglePaper(_:)))
@@ -153,6 +226,7 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         appearanceItem.visibilityPriority = .low
         styleItem.label = "PDF 样式"
         styleItem.autovalidates = false
+        styleItem.visibilityPriority = .high
         let styleMenu = NSMenuItem(title: styleItem.label, action: nil, keyEquivalent: "")
         styleMenu.submenu = Self.makePDFStyleMenu()
         styleItem.menuFormRepresentation = styleMenu
@@ -160,6 +234,14 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         styleControl.setToolTip("学术报告版式，自动处理章节和公式编号", forSegment: 1)
         styleControl.setAccessibilityLabel(styleItem.label)
         styleItem.view = styleControl
+        flowItem.label = "预览方式"
+        flowItem.autovalidates = false
+        flowItem.visibilityPriority = .high
+        flowControl.setToolTip("连续显示，按栏宽换行。单击正文可编辑", forSegment: 0)
+        flowControl.setToolTip("按导出纸张分页。单击正文可编辑", forSegment: 1)
+        flowItem.menuFormRepresentation = NSMenuItem(title: "分页预览", action: #selector(toggleProof(_:)), keyEquivalent: "")
+        flowControl.setAccessibilityLabel(flowItem.label)
+        flowItem.view = flowControl
         insertItem.label = "插入"
         insertItem.toolTip = "插入表格、图表、公式或分页符"
         insertItem.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: "插入")
@@ -176,13 +258,7 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         appearanceItem.showsIndicator = false
         modeItem.showsIndicator = true
         let modes = NSMenu(title: "模式")
-        for (i, mode) in WritingMode.allCases.enumerated() {
-            let item = NSMenuItem(title: mode.title, action: #selector(choose(_:)), keyEquivalent: String(i+1))
-            item.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: mode.title)
-            item.target = self
-            item.tag = i
-            modes.addItem(item)
-        }
+        Self.addModeItems(to: modes, target: self)
         modes.addItem(.separator())
         modes.addItem(withTitle: "写作页界", action: #selector(toggleHints(_:)), keyEquivalent: "")
         modes.addItem(withTitle: "并排分页预览", action: #selector(toggleProof(_:)), keyEquivalent: "")
@@ -204,6 +280,20 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    // The main menu uses the responder chain. The toolbar targets its own window.
+    static func addModeItems(to menu: NSMenu, target: WriterWindow? = nil) {
+        for (i, mode) in WritingMode.allCases.enumerated() {
+            let item = menu.addItem(withTitle: mode.title, action: #selector(WriterWindow.choose(_:)),
+                                    keyEquivalent: String(i + 1))
+            item.tag = i
+            item.target = target
+            if target != nil { item.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: mode.title) }
+        }
+        let workspace = menu.addItem(withTitle: "三栏工作区", action: #selector(WriterWindow.showWorkspace(_:)), keyEquivalent: "6")
+        workspace.target = target
+        workspace.image = target?.workspaceItem.image
+    }
 
     static func makePDFStyleMenu() -> NSMenu {
         let styles = NSMenu(title: "PDF 样式")
@@ -232,35 +322,39 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     }
 
     private func sync() {
-        modeItem.label = editor.mode.title
-        modeItem.toolTip = editor.mode.title
-        modeItem.image = NSImage(systemSymbolName: editor.mode.symbol, accessibilityDescription: editor.mode.title)
-        for item in modeItem.menu.items where item.action == #selector(choose(_:)) {
-            item.state = WritingMode.allCases[item.tag] == editor.mode ? .on : .off
-        }
-        let available = editor.ready && !editor.tableEditing
+        modeItem.label = editor.inWorkspace ? workspaceItem.label : editor.mode.title
+        modeItem.toolTip = modeItem.label
+        modeItem.image = editor.inWorkspace ? workspaceItem.image :
+            NSImage(systemSymbolName: editor.mode.symbol, accessibilityDescription: editor.mode.title)
+        let available = editor.ready && !editor.blockEditing
+        let canChangeLayout = available && !editor.writingRange
         let previewing = editor.mode == .pdf
+        sidebarItem.isEnabled = available
+        indexItem.visibilityPriority = editor.sidebarVisible ? .low : .standard
+        sidebarItem.toolTip = (editor.sidebarVisible ? "收起" : "展开") + "导航侧栏 (⌃⌘S)"
+        workspaceItem.isEnabled = canChangeLayout
+        previewItem.isEnabled = canChangeLayout
+        previewItem.toolTip = (editor.mode == .split ? "收起" : "展开") + "右侧预览 (⌥⌘P)"
         styleControl.selectedSegment = PDFStyle.allCases.firstIndex(of: editor.pdfStyle) ?? 0
-        styleControl.isEnabled = available
-        if let toolbar = window?.toolbar, previewing != toolbar.items.contains(styleItem) {
-            // Reuse the writing toolbar's space, including in narrow windows.
-            if previewing {
-                for item in [backItem, insertItem, paperItem] {
-                    if let i = toolbar.items.firstIndex(of: item) { toolbar.removeItem(at: i) }
-                }
-                toolbar.insertItem(withItemIdentifier: styleItem.itemIdentifier, at: 2)
-            } else if let i = toolbar.items.firstIndex(of: styleItem) {
+        styleControl.isEnabled = canChangeLayout
+        flowControl.selectedSegment = editor.report.facing ? 1 : 0
+        flowControl.isEnabled = canChangeLayout
+        if let toolbar = window?.toolbar {
+            let order = toolbarDefaultItemIdentifiers(toolbar)
+            for i in toolbar.items.indices.reversed() where !order.contains(toolbar.items[i].itemIdentifier) {
                 toolbar.removeItem(at: i)
-                toolbar.insertItem(withItemIdentifier: backItem.itemIdentifier, at: 1)
-                toolbar.insertItem(withItemIdentifier: insertItem.itemIdentifier, at: 3)
-                toolbar.insertItem(withItemIdentifier: paperItem.itemIdentifier, at: 5)
+            }
+            for (i, id) in order.enumerated() {
+                if i >= toolbar.items.count || toolbar.items[i].itemIdentifier != id {
+                    toolbar.insertItem(withItemIdentifier: id, at: i)
+                }
             }
         }
         insertItem.isEnabled = editor.canEdit
         modeItem.isEnabled = available
-        pdfItem.isEnabled = available && !editor.writingRange
-        settingsItem.isEnabled = available && !editor.writingRange
-        indexItem.isEnabled = available && (!previewing || editor.preview != nil)
+        pdfItem.isEnabled = canChangeLayout
+        settingsItem.isEnabled = canChangeLayout
+        indexItem.isEnabled = available && !editor.missingPDFPreview
         backItem.isEnabled = available && !previewing && editor.canGoBack
         paperItem.isEnabled = available && !previewing && editor.mode != .split
         paperItem.image = NSImage(systemSymbolName: editor.paper ? "doc.text" : "arrow.left.and.right",
@@ -270,11 +364,21 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     }
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [indexItem.itemIdentifier,backItem.itemIdentifier,.flexibleSpace,
-         insertItem.itemIdentifier,modeItem.itemIdentifier,paperItem.itemIdentifier,appearanceItem.itemIdentifier,settingsItem.itemIdentifier,pdfItem.itemIdentifier]
+        var order = [sidebarItem.itemIdentifier, indexItem.itemIdentifier]
+        if editor.mode != .pdf { order.append(backItem.itemIdentifier) }
+        order.append(.flexibleSpace)
+        if editor.mode != .pdf { order.append(insertItem.itemIdentifier) }
+        order.append(modeItem.itemIdentifier)
+        switch editor.mode {
+        case .pdf: order.append(styleItem.itemIdentifier)
+        case .split: order += [styleItem.itemIdentifier, flowItem.itemIdentifier]
+        default: order.append(paperItem.itemIdentifier)
+        }
+        order.append(editor.sidebarVisible || editor.mode == .split ? previewItem.itemIdentifier : workspaceItem.itemIdentifier)
+        return order + [appearanceItem.itemIdentifier, settingsItem.itemIdentifier, pdfItem.itemIdentifier]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar) + [styleItem.itemIdentifier]
+        items.map(\.itemIdentifier) + [.flexibleSpace]
     }
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
                  willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
@@ -283,7 +387,24 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
 
     @objc func choose(_ sender: NSMenuItem) {
         guard WritingMode.allCases.indices.contains(sender.tag) else { return }
-        editor.switchTo(WritingMode.allCases[sender.tag])
+        let mode = WritingMode.allCases[sender.tag]
+        if mode == .split { editor.sidebarVisible = false }
+        if mode != editor.mode { editor.switchTo(mode) }
+    }
+    @objc func showWorkspace(_ sender: Any?) {
+        editor.sidebarVisible = true
+        if editor.mode != .split { editor.switchTo(.split) }
+    }
+    @objc func togglePreview(_ sender: Any?) {
+        editor.switchTo(editor.mode == .split ? .live : .split)
+    }
+    @objc func zoomPreview(_ sender: NSMenuItem) {
+        editor.stepPreviewZoom(sender.tag)
+    }
+    @objc private func changeFlow(_ sender: NSSegmentedControl) {
+        var report = editor.report
+        report.facing = sender.selectedSegment == 1
+        if report != editor.report { editor.apply(report) }
     }
     @objc func choosePDFStyle(_ sender: NSMenuItem) {
         if let value = sender.representedObject as? String, let style = PDFStyle(rawValue: value) {
@@ -295,12 +416,15 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         if PDFStyle.allCases.indices.contains(i) { editor.setPDFStyle(PDFStyle.allCases[i]) }
     }
     @objc func chooseFolder(_ sender: Any?) { editor.chooseProject() }
-    @objc func toggleFolder(_ sender: Any?) {
-        if editor.projectRoot == nil { editor.chooseProject() }
-        else { editor.showFolder.toggle() }
+    @objc func toggleSidebar(_ sender: Any?) {
+        editor.sidebarVisible.toggle()
     }
     @objc func showOutline(_ sender: Any?) {
-        if indexItem.isEnabled { editor.showIndex.toggle() }
+        guard indexItem.isEnabled else { return }
+        if editor.sidebarVisible {
+            editor.sidebarTab = .outline
+            editor.outlineFocus += 1
+        } else { editor.showIndex.toggle() }
     }
     @objc func togglePaper(_ sender: Any?) {
         guard editor.mode != .pdf && editor.mode != .split else { return }
@@ -308,7 +432,7 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         editor.switchTo(editor.mode)
     }
     @objc func layoutOptions(_ sender: Any?) {
-        guard let window, editor.ready, !editor.tableEditing else { return }
+        guard let window, editor.ready, !editor.blockEditing else { return }
         if inspector?.isVisible != true {
             if let inspector { window.removeChildWindow(inspector) }
             inspector = LayoutPanel(editor: editor, owner: window)
@@ -320,15 +444,14 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
         report.hints.toggle()
         if report.hints {
             editor.paper = true
-            if editor.mode == .read || editor.mode == .pdf { editor.switchTo(.live) }
+            if !editor.mode.isEditable { editor.switchTo(.live) }
         }
         editor.apply(report)
     }
     @objc func toggleProof(_ sender: Any?) {
         var report = editor.report
         report.facing = editor.mode != .split || !report.facing
-        editor.apply(report)
-        if editor.mode != .split { editor.switchTo(.split) }
+        editor.apply(report, openSplit: true)
     }
     @objc func goBack(_ sender: Any?) { if editor.mode != .pdf { editor.back() } }
     @objc func exportHTML(_ sender: Any?) { editor.exportHTML() }
@@ -342,7 +465,9 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     @objc func performHistory(_ sender: NSMenuItem) {
         guard let action = sender.representedObject as? String else { return }
         // WebKit's own undo stack does not record CodeMirror transactions.
-        if editor.canEdit && window?.firstResponder === editor.webView {
+        if editor.previewEditing && window?.firstResponder === editor.webView {
+            editor.call("window.sunpig.command(action)", ["action": action])
+        } else if editor.canEdit && window?.firstResponder === editor.webView {
             editor.command(action)
         } else {
             NSApp.sendAction(NSSelectorFromString(action + ":"), to: nil, from: sender)
@@ -350,12 +475,23 @@ final class WriterWindow: NSWindowController, NSToolbarDelegate, NSMenuItemValid
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(performHistory(_:)) {
-            return editor.ready && editor.mode != .read && editor.mode != .pdf
+            return editor.ready && editor.mode.isEditable
         }
-        guard editor.ready, !editor.tableEditing else { return false }
+        guard editor.ready, !editor.blockEditing else { return false }
         switch item.action {
-        case #selector(toggleFolder(_:)):
-            item.state = editor.showFolder ? .on : .off
+        case #selector(choose(_:)):
+            item.state = !editor.inWorkspace && WritingMode.allCases[item.tag] == editor.mode ? .on : .off
+            return !editor.writingRange
+        case #selector(showWorkspace(_:)):
+            item.state = editor.inWorkspace ? .on : .off
+            return workspaceItem.isEnabled
+        case #selector(togglePreview(_:)):
+            item.state = editor.mode == .split ? .on : .off
+            return previewItem.isEnabled
+        case #selector(zoomPreview(_:)):
+            return editor.nextPreviewZoom(item.tag) != nil
+        case #selector(toggleSidebar(_:)):
+            item.state = editor.sidebarVisible ? .on : .off
             return true
         case #selector(toggleHints(_:)):
             item.state = editor.report.hints && editor.paper ? .on : .off

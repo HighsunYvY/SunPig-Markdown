@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1254" height="1254" viewBox="0 0 1254 1254">
+  <title>SunPig</title>
+  <defs>
+    <linearGradient id="sunset" gradientUnits="userSpaceOnUse" x1="275" y1="275" x2="726" y2="758">
+      <stop stop-color="#ffce00"/>
+      <stop offset=".06" stop-color="#ffc40c"/>
+      <stop offset=".16" stop-color="#ffab10"/>
+      <stop offset=".27" stop-color="#ff8e13"/>
+      <stop offset=".38" stop-color="#ff7017"/>
+      <stop offset=".48" stop-color="#ff521e"/>
+      <stop offset=".59" stop-color="#fc3529"/>
+      <stop offset=".70" stop-color="#f51f35"/>
+      <stop offset=".81" stop-color="#eb0f40"/>
+      <stop offset=".91" stop-color="#e3034a"/>
+      <stop offset="1" stop-color="#dc0050"/>
+    </linearGradient>
+  </defs>
+  <path id="sun" fill="url(#sunset)" d="
+    M413.5 1090.3
+    C243 997 126.8 819 126.8 619
+    C126.8 348 364 114.4 626 114.4
+    C892 114.4 1122.3 351 1122.3 621
+    C1122.3 757 1065 885 978 977
+    C1018 904 1037 817 1011.2 752.4
+    C1026.5 729.5 1034.4 708.5 1034.4 685
+    C1034.4 630.5 986 578 938 578
+    C901 578 880 605 859 623
+    C850 630 833 634.6 816 634.6
+    C768 634.6 733 578.6 651 578.6
+    C578 578.6 527 630 434 671.5
+    C415 680 406.5 690 406.5 703.5
+    C406.5 729 456 785 490.5 804
+    C406 879 365 995 413.5 1090.3 Z"/>
+  <path id="ear-fold" fill="#ff5400" d="
+    M489 803.3
+    C502 810.5 514 813 525 809
+    C582 791 572 672 654 629.5
+    C587 683 634 843.5 520 843.5
+    C500 843.5 483 836 469 823 Z"/>
+  <g id="snout">
+    <ellipse fill="#e0004c" rx="14.7" ry="27.6" transform="translate(939.8 648.3) rotate(-25.6)"/>
+    <ellipse fill="#dc0050" rx="14.4" ry="27.6" transform="translate(987.4 641.2) rotate(-25.6)"/>
+    <path id="lower-arc" fill="#ff0808" d="
+      M872 652.5 C878 701 920 728 973.5 732.5
+      C908 747 863 710 872 652.5 Z"/>
+  </g>
+</svg>

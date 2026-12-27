@@ -1,3 +1,5 @@
+import { compute } from "./layoutBridge";
+import { divider, floatingToolbar, toolButton } from "./toolbar";
 import {
   EditorSelection, type ChangeSpec, type Extension, type EditorState, type SelectionRange
 } from "@codemirror/state";
@@ -6,6 +8,21 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { Tree, SyntaxNode } from "@lezer/common";
 import { isolateHistory } from "@codemirror/commands";
 import { searchPanelOpen } from "@codemirror/search";
+import { layoutBlocks } from "./render";
+
+// Toolbar actions and CodeMirror key bindings can return before the native
+// edit plan arrives. Track the entire edit through its final dispatch.
+const pendingEdits = new WeakMap<EditorView, Set<Promise<unknown>>>();
+export function trackEdit<T>(view: EditorView, edit: Promise<T>) {
+  let pending = pendingEdits.get(view);
+  if (!pending) pendingEdits.set(view, pending = new Set());
+  pending.add(edit);
+  return edit.finally(() => { pending.delete(edit); });
+}
+export async function waitForEdits(view: EditorView) {
+  const pending = pendingEdits.get(view);
+  while (pending?.size) await Promise.all(pending);
+}
 
 const inline = new Map([
   ["bold", ["StrongEmphasis", "**"]], ["italic", ["Emphasis", "*"]],
@@ -26,7 +43,7 @@ function enclosing(state: EditorState, range: SelectionRange, name: string) {
       const target = node.getChild("URL") ?? node.getChild("LinkLabel");
       const at = target?.from ?? link[2].to;
       return {from: node.from, to: node.to, left: start.to, right: end.from,
-        target: EditorSelection.range(at, target?.to ?? at)};
+        target: [at,target?.to ?? at]};
     }
     if ((range.from >= start.to && range.to <= end.from) ||
         (range.from === node.from && range.to === node.to)) {
@@ -36,57 +53,21 @@ function enclosing(state: EditorState, range: SelectionRange, name: string) {
   return undefined;
 }
 
-function styleRange(state: EditorState, range: SelectionRange, [name, marker]: string[],
-                    removePlaceholder = false) {
-  const link = name === "Link";
-  let open = marker, close = link ? "]()" : marker;
-  let {from, to} = range;
-  if (removePlaceholder && range.empty && from >= open.length && to + close.length <= state.doc.length &&
-      state.sliceDoc(from - open.length, to + close.length) === open + close) {
-    return {changes: {from: from - open.length, to: to + close.length},
-      range: EditorSelection.cursor(from - open.length)};
-  }
-  const span = enclosing(state, range, name);
-  if (span) {
-    if (span.target) return {range: span.target};
-    const {left, right} = span;
-    if (!range.empty && (from > left || to < right)) {
-      // Keep both unselected ends styled when removing the middle of a span.
-      const before = state.sliceDoc(left, from), after = state.sliceDoc(to, right);
-      const wrap = (s: string) => s.trim() ? s.replace(s.trim(), () => marker + s.trim() + marker) : s;
-      const head = wrap(before), start = span.from + head.length;
-      const insert = head + state.sliceDoc(from, to) + wrap(after);
-      return {changes: {from: span.from, to: span.to, insert}, range: EditorSelection.range(start, start + to - from)};
-    }
-    const start = span.from + Math.max(0, from - left);
-    const finish = span.from + Math.min(right, to) - left;
-    return {
-      changes: [{from: span.from, to: left}, {from: right, to: span.to}],
-      range: EditorSelection.range(start, finish)
-    };
-  }
-  let text = state.sliceDoc(from, to);
-  if (text && !text.trim()) return {range};
-  from += text.length - text.trimStart().length;
-  to -= text.length - text.trimEnd().length;
-  text = text.trim();
-  if (name === "InlineCode" && text.includes("`")) {
-    let longest = 0;
-    for (const m of text.matchAll(/`+/g)) longest = Math.max(longest, m[0].length);
-    const ticks = "`".repeat(longest + 1);
-    const space = text.startsWith("`") || text.endsWith("`") ? " " : "";
-    open = ticks + space;
-    close = space + ticks;
-  }
-  const left = from + open.length;
-  return {changes: {from, to, insert: open + text + close},
-    range: link && text ? EditorSelection.cursor(left + text.length + 2)
-      : EditorSelection.range(left, left + text.length)};
+type NativeEdit = {changes:ChangeSpec[];range?:[number,number]};
+function describeRange(state:EditorState, range:SelectionRange, [name,marker]:string[], removePlaceholder=false) {
+  const {from,to} = range;
+  const span = enclosing(state,range,name);
+  const close = name === "Link" ? "]()" : marker;
+  return {from,to,span,text:state.sliceDoc(from,to),
+    before:span && from>span.left ? state.sliceDoc(span.left,from) : undefined,
+    after:span && to<span.right ? state.sliceDoc(to,span.right) : undefined,
+    placeholder:removePlaceholder && range.empty && from>=marker.length && to+close.length<=state.doc.length
+      ? state.sliceDoc(from-marker.length,to+close.length) : undefined};
 }
 
 // A format command must never rewrite a block's delimiters. Inline styling is
 // still useful inside a single table cell, but cannot straddle a column break.
-const protectedBlock = /^(FencedCode|CodeBlock|Table|HorizontalRule|DisplayMath|LinkReference|HTMLBlock)$/;
+const protectedBlock = /^(FencedCode|CodeBlock|Table|HorizontalRule|DisplayMath|LinkReference|HTMLBlock|CommentBlock)$/;
 // Live mode initially places the caret just after a hidden heading marker.
 // Insert a new block after that heading instead of detaching its text.
 export function blockInsertionPoint(state: EditorState, at: number) {
@@ -123,75 +104,103 @@ function protectedLines(state: EditorState, tree: Tree) {
   return skip;
 }
 
-// Apply inline styles per line so headings, list prefixes and blank paragraphs
-// stay outside the delimiters. Keep a single selection for the next command.
-function styleSelection(state: EditorState, range: SelectionRange, detail: string[], placeholder: boolean,
-                        tree: Tree, skip: Set<number>) {
-  const {from, to} = range, {doc} = state;
-  const first = doc.lineAt(from).number, last = doc.lineAt(to).number;
-  const kind = context(tree, range);
-  if (kind === "protected" || (first === last && skip.has(first) && kind !== "cell")) return {range};
-  if (first === last) return styleRange(state, range, detail, placeholder);
-  if (detail[0] === "Link" || detail[0] === "InlineCode") return {range};
-  const edits: ChangeSpec[] = [];
-  for (let i = first; i <= last; i++) {
-    if (skip.has(i)) continue;
-    const line = doc.line(i);
-    const prefix = line.text.match(/^\s*(?:(?:>\s*|#{1,6}\s+|(?:[-+*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?))*/)?.[0] ?? "";
-    const start = Math.max(from, line.from + prefix.length);
-    const end = Math.min(to, line.from + line.text.trimEnd().length);
-    if (start >= end) continue;
-    const edit = styleRange(state, EditorSelection.range(start, end), detail);
-    if (edit.changes) edits.push(edit.changes);
-  }
-  const changes = state.changes(edits);
-  return {changes, range: EditorSelection.range(changes.mapPos(from, -1), changes.mapPos(to, 1))};
+async function styleSelections(state:EditorState, action:string, detail:string[], tree:Tree, skip:Set<number>) {
+  const {doc,selection}=state, last=placeholders.get(doc);
+  const multi:{from:number;to:number;lines:{from:number;text:string}[]}[]=[];
+  const groups=selection.ranges.map(range=>{
+    const {from,to}=range, kind=context(tree,range);
+    const first=doc.lineAt(from).number, end=doc.lineAt(to).number;
+    if (kind==="protected") return [];
+    if (first===end) {
+      if (skip.has(first) && kind!=="cell") return [];
+      return [describeRange(state,range,detail,last?.action===action && last.pos===from)];
+    }
+    const lines=[];
+    for (let i=first;i<=end;i++) if (!skip.has(i)) {
+      const {from,text}=doc.line(i);
+      lines.push({from,text});
+    }
+    multi.push({from,to,lines});
+    return multi.length-1;
+  });
+  const targets=multi.length ? await compute<[number,number][][]>("styleTargets",{action,selections:multi}) : [];
+  return groups.map(group=>typeof group==="number" ? targets[group].map(([a,b])=>
+    describeRange(state,EditorSelection.range(a,b),detail)) : group);
 }
 
-const prefixes = new Map([
-  ["heading1", "# "], ["heading2", "## "], ["heading3", "### "],
-  ["quote", "> "], ["bullet", "- "], ["number", "1. "], ["task", "- [ ] "]
-]);
+const prefixes = new Set(["heading1","heading2","heading3","quote","bullet","number","task"]);
 
-function styleLines(state: EditorState, action: string, prefix: string, skip: Set<number>) {
+function selectedLines(state:EditorState,skip:Set<number>) {
   const {doc, selection} = state;
   const numbers = new Set<number>();
   for (const {from, to} of selection.ranges) {
     const end = doc.lineAt(Math.max(from, to - 1)).number;
     for (let i = doc.lineAt(from).number; i <= end; i++) if (!skip.has(i)) numbers.add(i);
   }
-  const pattern = action === "quote" ? /^>\s?/ : action.startsWith("heading")
-    ? /^#{1,6}(?:[ \t]+|$)/ : /^(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t]+)?/;
-  const lines = [...numbers].map(number => {
-    const {from, text} = doc.line(number);
-    const body = text.trimStart();
-    const old = body.match(pattern)?.[0] ?? "";
-    const task = /\[[ xX]\]/.test(old);
-    const active = action === "task" ? task : action === "number" ? !task && /^\d/.test(old)
-      : action === "bullet" ? !task && /^[-+*]/.test(old) : old.trim() === prefix.trim();
-    return {at: from + text.length - body.length, old, active, empty: !body};
-  }).filter(line => numbers.size === 1 || !line.empty);
-  const clear = lines.every(line => line.active);
-  const changes = state.changes(lines.map(({at, old, active}, i) => ({
-    from: at, to: at + old.length, insert: clear ? "" : action === "number" ? (i + 1) + ". " : active ? old : prefix
-  })));
-  return {changes, selection: selection.map(changes, 1)};
+  return [...numbers].map(number=>{
+    const {from,text} = doc.line(number);
+    return {from,text};
+  });
 }
 
-// Insert before a whole top-level block. In a table cell, code fence or
-// list this keeps both the selection and the original syntax intact.
-function pageBreak(view: EditorView, tree: Tree) {
-  const {doc, selection} = view.state;
-  const line = doc.lineAt(selection.main.from);
-  let at = line.from;
-  const node = tree.resolve(at, 1);
-  for (let block = node; block.parent; block = block.parent) at = doc.lineAt(block.from).from;
-  const mark = "<!-- pagebreak -->";
-  if (doc.lineAt(at).text.trim() === mark) return;
-  const before = doc.sliceString(Math.max(0, at - 2), at);
-  const insert = (at && before !== "\n\n" ? "\n" : "") + mark + "\n\n";
-  const changes = view.state.changes({from: at, insert});
-  view.dispatch({changes, selection: selection.map(changes, 1), annotations: isolateHistory.of("full"),
+type Insertion = {changes:ChangeSpec[]; anchor?:number};
+export async function writeSelection(view:EditorView, action:string, path?:string, at?:number) {
+  const {state} = view, {doc,selection} = state;
+  if (state.readOnly || !state.facet(EditorView.editable) || view.compositionStarted) return;
+  const from = at ?? (path ? selection.main.to : selection.main.from), to = at ?? selection.main.to;
+  let insertion = from;
+  const blocks: {name:string; from:number; to:number; end:number; top:boolean; closed:boolean; complete:boolean}[] = [];
+  if (action.startsWith("chart.")) {
+    const through = doc.line(Math.min(doc.lines,doc.lineAt(to).number+1)).to;
+    const tree = ensureSyntaxTree(state,through);
+    if (!tree) throw Error("正在解析文档，请稍后再试。");
+    tree.iterate({from,to,enter(n) {
+      if (!/^(FencedCode|CodeBlock|DisplayMath|Table|HTMLBlock)$/.test(n.name)) return;
+      if (from===to || n.to>from && n.from<to) blocks.push({
+        name:n.name,from:n.from,to:n.to,end:doc.lineAt(n.to).to,top:n.node.parent?.name==="Document",
+        closed:n.node.getChildren("CodeMark").length===2,complete:n.to!==tree.length || tree.length===doc.length
+      });
+      return false;
+    }});
+    insertion = blocks[0]?.end ?? from;
+  }
+  if (from===to && action!=="formula" && action!=="footnote" && action!=="pageBreak")
+    insertion=blockInsertionPoint(state,insertion);
+  const result=await compute<Insertion>("write",{action,source:doc.toString(),from,to,insertion,path,blocks});
+  if (!result.changes.length || view.state.doc!==doc || !view.state.selection.eq(selection) ||
+      view.state.readOnly || !view.state.facet(EditorView.editable) || view.compositionStarted ||
+      ["read","pdf"].includes(document.documentElement.dataset.mode??"")) return;
+  const changes=state.changes(result.changes);
+  view.dispatch({changes,selection:result.anchor==null ? selection.map(changes,1) : {anchor:result.anchor},
+    annotations:isolateHistory.of("full"),scrollIntoView:true,userEvent:"input.format"});
+  view.focus();
+}
+
+// Resolve the top-level block before inserting a break inside a table, list or fence.
+function pageBreak(view:EditorView,tree:Tree) {
+  const {doc,selection}=view.state;
+  let at=doc.lineAt(selection.main.from).from;
+  for (let block=tree.resolve(at,1);block.parent;block=block.parent) at=doc.lineAt(block.from).from;
+  void trackEdit(view,writeSelection(view,"pageBreak",undefined,at));
+}
+
+// Operate on full Markdown blocks, even for a partial selection. Control lines
+// and their one spacer are a single undo step. Never rewrite image syntax.
+export async function layoutCommand(view: EditorView, action: string) {
+  const {state} = view, {doc, selection} = state;
+  if (state.readOnly || view.compositionStarted) return;
+  if (selection.ranges.length !== 1) return "请选中一段连续的内容。";
+  const range = selection.main;
+  const start = doc.lineAt(range.from).number, end = doc.lineAt(Math.max(range.from, range.to - 1)).number;
+  const {blocks, groups} = await layoutBlocks(doc.toString());
+  if (view.state.doc !== doc || !view.state.selection.eq(selection) || view.compositionStarted || view.state.readOnly) return;
+  const edits = await compute<ChangeSpec[]>("layoutEdit",{source:doc.toString(),action,start,end,blocks,groups});
+  if (view.state.doc !== doc || !view.state.selection.eq(selection) || view.compositionStarted || view.state.readOnly) return;
+  if (!edits.length) return;
+  const changes = state.changes(edits);
+  const from = changes.mapPos(range.from, 1), to = range.empty ? from : changes.mapPos(range.to, -1);
+  const [anchor, head] = range.anchor <= range.head ? [from, to] : [to, from];
+  view.dispatch({changes, selection: {anchor, head}, annotations: isolateHistory.of("full"),
     scrollIntoView: true, userEvent: "input.format"});
   view.focus();
 }
@@ -199,7 +208,7 @@ function pageBreak(view: EditorView, tree: Tree) {
 // Only remove an empty pair we just inserted, never two stars in existing text.
 const placeholders = new WeakMap<EditorState["doc"], {action: string; pos: number}>();
 export function formatText(view: EditorView, action: string) {
-  const {state} = view, detail = inline.get(action), prefix = prefixes.get(action);
+  const {state} = view, detail = inline.get(action), prefix = prefixes.has(action);
   if (view.compositionStarted || state.readOnly || (!detail && !prefix && action !== "pageBreak")) return false;
   const tree = ensureSyntaxTree(state, state.doc.lineAt(state.selection.ranges.at(-1)!.to).to, 80);
   if (!tree) return true;
@@ -208,15 +217,31 @@ export function formatText(view: EditorView, action: string) {
     return true;
   }
   const skip = protectedLines(state, tree);
-  const last = placeholders.get(state.doc);
-  const edit = detail ? state.changeByRange(range => styleSelection(state, range, detail,
-    last?.action === action && last.pos === range.from, tree, skip))
-    : styleLines(state, action, prefix!, skip);
+  void trackEdit(view, applyStyle(view,state,action,detail,tree,skip));
+  return true;
+}
+
+async function applyStyle(view:EditorView,state:EditorState,action:string,detail:string[]|undefined,tree:Tree,skip:Set<number>) {
+  const groups = detail ? await styleSelections(state,action,detail,tree,skip) : [];
+  const plans = await compute<NativeEdit[]>("textStyle",detail
+    ? {action,selections:groups.flat()} : {action,lines:selectedLines(state,skip)});
+  if (view.state.doc !== state.doc || !view.state.selection.eq(state.selection) || view.compositionStarted || view.state.readOnly) return;
+  let index = 0, offset = 0;
+  const changes = detail ? null : state.changes(plans[0].changes);
+  const edit = changes ? {changes,selection:state.selection.map(changes,1)} : state.changeByRange(range=>{
+    const count = groups[index++].length;
+    if (!count) return {range};
+    const edits = plans.slice(offset,offset+count);
+    offset += count;
+    const change = state.changes(edits.flatMap(e=>e.changes));
+    const next = count === 1 && state.doc.lineAt(range.from).number===state.doc.lineAt(range.to).number
+      ? edits[0].range : [change.mapPos(range.from,-1),change.mapPos(range.to,1)];
+    return {changes:change,range:next ? EditorSelection.range(next[0],next[1]) : range};
+  });
   view.dispatch(edit, {annotations: isolateHistory.of("full"), scrollIntoView: true, userEvent: "input.format"});
   if (detail && state.selection.main.empty && state.doc.length < view.state.doc.length)
     placeholders.set(view.state.doc, {action, pos: view.state.selection.main.head});
   view.focus();
-  return true;
 }
 
 const tools = [
@@ -230,26 +255,14 @@ const tools = [
 ];
 
 const toolbar = ViewPlugin.fromClass(class {
-  bar = document.createElement("div");
+  bar = floatingToolbar("sp-format");
   dismissed = false;
   constructor(readonly view: EditorView) {
-    this.bar.className = "sp-format sp-glass";
-    this.bar.setAttribute("role", "toolbar");
     this.bar.setAttribute("aria-label", "文本格式");
-    this.bar.onmousedown = e => e.preventDefault();
     for (const [action, label, path] of tools) {
-      if (action === "quote") {
-        const divider = document.createElement("i");
-        divider.className = "sp-divider";
-        this.bar.append(divider);
-      }
-      const button = document.createElement("button");
-      button.className = "sp-tool";
+      if (action === "quote") this.bar.append(divider());
+      const button = toolButton(label, path, 17, 1.7);
       button.dataset.action = action;
-      button.title = label;
-      button.setAttribute("aria-label", label);
-      button.innerHTML = '<svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" ' +
-        'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + path + '"/></svg>';
       button.onclick = () => formatText(view, action);
       this.bar.append(button);
     }

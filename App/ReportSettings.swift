@@ -1,4 +1,4 @@
-import AppKit
+import Foundation
 
 enum PaperSize: String, Codable, CaseIterable {
     case a4 = "A4"
@@ -26,14 +26,10 @@ enum PageNumber: String, Codable, CaseIterable {
 }
 
 struct Margins: Codable, Equatable {
-    var top = 18.0, bottom = 18.0, left = 18.0, right = 18.0
-    init(_ style: PDFStyle = .original) {
-        if style == .academic {
-            top = 23
-            bottom = 22
-            left = 30
-            right = 30
-        }
+    var top, bottom, left, right: Double
+    init(_ style: PDFStyle) {
+        let margin = style == .academic ? 30.0 : 18.0
+        (top, bottom, left, right) = (margin, margin, margin, margin)
     }
     var values: [Double] { [top, bottom, left, right] }
 }
@@ -48,8 +44,8 @@ struct ReportFormat: Codable, Equatable {
     var pageNumber = PageNumber.automatic
     var hideFirst = false
     var chapterLevel = 0
-    var contentsLevel = 0
-    var cover = false
+    var contentsLevel: Int
+    var cover: Bool
     var english = "", chinese = ""
     var points: Double
     var leading = 0.0  // 0 preserves the built-in line height
@@ -63,11 +59,14 @@ struct ReportFormat: Codable, Equatable {
 
     init(_ style: PDFStyle) {
         self.style = style
+        let academic = style == .academic
         margins = Margins(style)
-        points = style == .original ? 10.5 : 11
-        paragraphAfter = style == .original ? 10.5 : 0
-        indent = style == .academic
-        justify = style == .academic
+        points = academic ? 12 : 10.5
+        cover = academic
+        contentsLevel = academic ? 3 : 0
+        paragraphAfter = academic ? 0 : 10.5
+        indent = academic
+        justify = academic
     }
 
     var sheet: CGSize {
@@ -76,10 +75,12 @@ struct ReportFormat: Codable, Equatable {
     }
     var widthMM: CGFloat { sheet.width - margins.left - margins.right }
     var heightMM: CGFloat { sheet.height - margins.top - margins.bottom }
-    var media: CGRect { CGRect(origin: .zero, size: sheet).applying(.init(scaleX: 72 / 25.4, y: 72 / 25.4)) }
+    static let pointsPerMM: CGFloat = 72 / 25.4
+    private static let toPoints = CGAffineTransform(scaleX: pointsPerMM, y: pointsPerMM)
+    var media: CGRect { CGRect(origin: .zero, size: sheet).applying(Self.toPoints) }
     var body: CGRect {
         CGRect(x: margins.left, y: margins.bottom, width: widthMM, height: heightMM)
-            .applying(.init(scaleX: 72 / 25.4, y: 72 / 25.4))
+            .applying(Self.toPoints)
     }
 
     var valid: Bool {
@@ -96,13 +97,13 @@ struct ReportFormat: Codable, Equatable {
                 == nil
     }
 
-    func number(at index: Int, count: Int) -> String {
+    func number(at index: Int, count: Int, label: String?) -> String {
         if pageNumber == .hidden || (hideFirst && index == 0)
             || (pageNumber == .automatic && style == .original && count == 1)
         {
             return ""
         }
-        return String(index + 1)
+        return label ?? String(index + 1)
     }
     var centeredNumber: Bool { pageNumber == .center || (pageNumber == .automatic && style == .academic) }
 }
@@ -164,6 +165,7 @@ struct ReportSettings: Codable, Equatable {
     private struct Entry: Codable {
         let file: String
         let settings: ReportSettings
+        var academicRevision: Int? = 2
     }
     private static let key = "reports.v1"
     private static func history() -> [Entry] {
@@ -174,13 +176,26 @@ struct ReportSettings: Codable, Equatable {
         guard let url, let item = history().first(where: { $0.file == url.standardizedFileURL.path }),
             item.settings.valid
         else { return Self() }
-        return item.settings
+        var settings = item.settings
+        // Only upgrade an untouched built-in format. Presets and documents
+        // with explicit layout choices keep their saved dimensions and switches.
+        if item.academicRevision == nil {
+            var previous = ReportFormat(.academic)
+            previous.margins.top = 23
+            previous.margins.bottom = 22
+            previous.points = 11
+            previous.cover = false
+            previous.contentsLevel = 0
+            if settings.academic == previous { settings.academic = ReportFormat(.academic) }
+        }
+        return settings
     }
     func store(for url: URL?) {
         guard let url, valid else { return }
         let path = url.standardizedFileURL.path
         var history = Self.history()
-        if history.first(where: { $0.file == path })?.settings == self { return }
+        if let item = history.first(where: { $0.file == path }),
+           item.academicRevision != nil, item.settings == self { return }
         history.removeAll { $0.file == path }
         history.insert(Entry(file: path, settings: self), at: 0)
         if let data = try? JSONEncoder().encode(Array(history.prefix(256))) {
@@ -189,7 +204,7 @@ struct ReportSettings: Codable, Equatable {
     }
 }
 
-struct LayoutPreset: Codable, Identifiable, Equatable {
+struct LayoutPreset: Codable, Identifiable {
     var id = UUID()
     var name: String
     var format: ReportFormat

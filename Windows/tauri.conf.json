@@ -1,0 +1,43 @@
+{
+  "productName": "SunPig Markdown",
+  "identifier": "app.sunpig.markdown",
+  "version": "gen/package.json",
+  "build": { "frontendDist": "../Web/dist-windows" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [{
+      "label": "main", "create": false,
+      "title": "SunPig Markdown", "url": "index.html",
+      "center": true, "width": 1160, "height": 800, "minWidth": 560, "minHeight": 410,
+      "resizable": true, "decorations": false, "dragDropEnabled": false
+    }],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://sunpig-asset.localhost; connect-src 'self' ipc: http://ipc.localhost http://sunpig-asset.localhost; font-src 'self' data:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-src 'none'",
+      "capabilities": [{
+        "identifier": "writer",
+        "windows": ["main"],
+        "permissions": [
+          "core:event:default", "core:window:allow-set-title", "core:window:allow-set-theme",
+          "core:window:allow-start-dragging", "core:window:allow-minimize",
+          "core:window:allow-toggle-maximize", "core:window:allow-is-maximized",
+          "core:window:allow-destroy",
+          "core:window:allow-is-fullscreen", "core:window:allow-set-fullscreen"
+        ]
+      }]
+    }
+  },
+  "bundle": {
+    "active": true, "targets": ["nsis"],
+    "resources": {
+      "gen/SunPigCodex/": "SunPigCodex/",
+      "gen/layout/SunPigLayout.exe": "layout/SunPigLayout.exe",
+      "gen/layout/*.dll": "layout/",
+      "gen/ThirdPartyNotices.txt": "ThirdPartyNotices.txt"
+    },
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "fileAssociations": [{
+      "ext": ["md", "markdown", "mdown"], "name": "Markdown", "role": "Editor"
+    }],
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["SimpChinese","English"] } }
+  }
+}

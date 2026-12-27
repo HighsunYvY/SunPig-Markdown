@@ -1,0 +1,198 @@
+:root.win-has-inspector {
+  --win-report-width:clamp(352px,31vw,402px);
+  --win-inspector:calc(var(--win-report-width) + 18px);
+}
+@media (max-width:930px) {
+  :root.win-has-inspector { --win-inspector:0px }
+}
+:is(.win-report,.win-print-dialog,.win-pdf) {
+  --win-pane:color-mix(in srgb,var(--surface) 89%,#b6c1cf 11%);
+  --win-glass:color-mix(in srgb,var(--win-pane) 86%,transparent);
+  --win-field:color-mix(in srgb,var(--surface) 90%,transparent);
+  --win-shadow:0 9px 34px #14243721,0 2px 6px #1424370e,inset 0 1px 1px #ffffffb3;
+  --win-line:color-mix(in srgb,var(--ink) 10%,transparent);
+  --win-action:#086cda;
+  color:var(--ink);
+  font:400 13px/1.45 var(--sans);
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) {
+  background:var(--win-glass);
+  backdrop-filter:saturate(155%) blur(28px);
+  border:1px solid var(--win-line);
+  border-radius:18px;
+  box-shadow:var(--win-shadow);
+  user-select:none;
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) :is(input,select,button) {
+  font:inherit;
+  color:inherit;
+  border:1px solid var(--win-line);
+  border-radius:7px;
+  min-height:27px;
+  padding:3px 9px;
+  background:var(--win-field);
+  box-shadow:0 1px 2px #0c1b3010;
+  min-width:0;
+  accent-color:var(--win-action);
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) button {
+  cursor:default;
+  white-space:nowrap;
+  font-weight:500;
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) button:hover:enabled {
+  background:color-mix(in srgb,var(--win-field),var(--ink) 7%);
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) button:active:enabled {
+  background:color-mix(in srgb,var(--win-field),var(--ink) 12%);
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar) button:disabled {opacity:.44}
+:is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) :focus-visible {
+  outline:2px solid var(--accent);
+  outline-offset:1px;
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar) button.win-report-primary {
+  background:var(--win-action);color:white;padding-inline:14px;
+}
+:is(.win-report,.win-print-dialog,.win-pdf-bar) button.win-report-primary:hover:enabled {
+  background:color-mix(in srgb,var(--win-action),black 10%);
+}
+
+.win-report:not([hidden]) {
+  position:fixed;
+  z-index:24;
+  top:calc(var(--win-bar) + 6px);
+  right:14px;
+  width:min(var(--win-report-width),100vw - 28px);
+  height:min(682px,100dvh - var(--win-bar) - 20px);
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+.win-report :is(h2,h3,p),.win-print-dialog h2 {margin:0;font:inherit}
+.win-report h2,.win-print-dialog h2 {font-size:15px;font-weight:600}
+.win-report :is(header,footer,.win-report-style,.win-report-row,.win-report-actions,.win-report-check) {
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+}
+.win-report header {padding:12px 14px 6px}
+.win-report h2 {flex:1;text-align:center;margin-left:35px}
+.win-report .win-report-close {
+  border:none;background:transparent;
+  padding:0;width:27px;border-radius:50%;box-shadow:none;
+  font:400 22px/1 "Segoe UI",sans-serif;
+  color:var(--muted);
+}
+:is(.win-report-close,.win-pdf-bar) svg {
+  width:16px;height:16px;vertical-align:middle;
+  fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;
+}
+.win-report-style {padding:4px 16px 12px}
+.win-report-style select {width:49%}
+.win-report-size,.win-report-measure,.win-report input[type=number] {font-variant-numeric:tabular-nums}
+.win-report-size,.win-report .win-report-caption,.win-report .win-report-preset span {color:var(--muted)}
+.win-report-tabs,.win-report-axis {
+  display:flex;
+  align-items:center;
+  border-radius:9px;
+  padding:2px;
+  background:color-mix(in srgb,var(--ink) 7%,transparent);
+}
+.win-report-tabs {margin:0 16px 12px}
+.win-report-axis {width:61%}
+.win-report :is(.win-report-tabs,.win-report-axis) button {
+  flex:1;background:none;border:none;box-shadow:none;
+  padding:2px 5px;min-height:25px;
+}
+.win-report :is(.win-report-tabs,.win-report-axis) button[aria-pressed=true] {
+  background:var(--win-field);box-shadow:0 1px 4px #0c172530,0 0 0 .5px var(--win-line);
+}
+.win-report-content {
+  min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;
+  padding:4px 15px 10px;
+  scrollbar-width:thin;
+}
+.win-report-content > * + * {margin-top:10px}
+.win-report-content .win-report-caption {margin:7px 7px 14px}
+.win-report-content section {
+  overflow:hidden;
+  background:color-mix(in srgb,var(--ink) 2%,transparent);
+  border:1px solid color-mix(in srgb,var(--ink) 6%,transparent);
+  border-radius:11px;
+}
+.win-report-content h3 {
+  font-weight:600;
+  padding:3px 11px;
+  background:color-mix(in srgb,var(--ink) 3%,transparent);
+}
+.win-report-group {padding:2px 11px}
+.win-report-group > * {padding-block:3px;min-height:27px}
+.win-report-group > * + * {border-top:1px solid color-mix(in srgb,var(--ink) 6%,transparent)}
+.win-report .win-report-group :is(input:not([type=checkbox]),select) {
+  min-height:23px;
+  padding-block:1px;
+}
+.win-report .win-report-row > :is(input,select) {width:61%;max-width:215px}
+.win-report .win-report-check {justify-content:flex-end;flex-direction:row-reverse}
+.win-report .win-report-check input {
+  padding:0;margin:0;min-height:0;box-shadow:none;
+  width:15px;height:15px;
+}
+.win-report-margins {
+  display:grid;grid-template-columns:1fr 1fr;
+  column-gap:22px;row-gap:9px;
+}
+.win-report-margins .win-report-row {min-width:0}
+.win-report-measure {display:flex;align-items:center;gap:6px;width:61%}
+.win-report input[type=number] {width:100%;padding-right:4px}
+.win-report-margins .win-report-measure {width:74%}
+.win-report input[type=number]::-webkit-inner-spin-button {opacity:1;margin-left:5px}
+.win-report .win-report-link,.win-report .win-report-preset {
+  color:var(--accent);padding-inline:5px;background:transparent;box-shadow:none;border:none;
+}
+.win-report .win-report-preset {
+  display:flex;width:100%;gap:10px;text-align:left;align-items:center;
+  overflow-wrap:anywhere;white-space:normal;color:inherit;
+}
+.win-report .win-report-preset span {margin-left:auto}
+.win-report .win-report-preset::before {
+  content:"";flex:0 0 14px;height:14px;
+  border-radius:50%;border:1px solid var(--muted);
+}
+.win-report .win-report-preset[aria-pressed=true]::before {
+  border-color:var(--win-action);
+  background:radial-gradient(circle,#fff 30%,var(--win-action) 36%);
+}
+.win-report .win-report-actions {flex-wrap:wrap;justify-content:flex-start}
+.win-report .win-report-actions button {padding-inline:8px}
+.win-report .win-report-delete {color:#bb2921}
+.win-report .win-report-sample {
+  padding:3px 9px;
+  margin-block:3px;
+  line-height:1.45;
+  border:1px solid var(--win-line);
+  border-radius:7px;
+  background:var(--win-field);
+}
+.win-report footer {padding:10px 0 13px;margin-inline:15px;border-top:1px solid var(--win-line)}
+.win-report footer button:first-child {margin-right:auto}
+@media screen and (prefers-color-scheme:dark) {
+  :is(.win-report,.win-print-dialog,.win-pdf) {
+    color-scheme:dark;
+    --surface:#242527;
+    --ink:#f4f4f5;
+    --muted:#b2b5bb;
+    --accent:#88bfff;
+    --win-field:#323336c9;
+    --win-shadow:0 12px 34px #0005,inset 0 1px 1px #ffffff1c;
+    --win-action:#0d6fdc;
+  }
+  .win-report-content section {background:#00000013}
+  .win-report :is(.win-report-tabs,.win-report-axis) button[aria-pressed=true] {background:#606166}
+  .win-report .win-report-delete {color:#ff9992}
+}
+@media (prefers-reduced-transparency:reduce) {
+  :is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) {
+    background:var(--win-pane);
+    backdrop-filter:none;
+  }
+}

@@ -7,7 +7,7 @@ export class ChartSources {
   private controller = new AbortController();
   private files = new Map<string, Promise<string>>();
   private bytes = 0;
-  private sheets = new Map<string, Sheet>();
+  private sheets = new Map<string, Promise<Sheet>>();
   get closed() { return this.controller.signal.aborted; }
   close() {
     this.controller.abort();
@@ -16,7 +16,7 @@ export class ChartSources {
   }
   async read(source: string, path: string | undefined,
              load: (file: string, signal: AbortSignal) => Promise<string>,
-             parse: (text: string) => Sheet): Promise<Sheet> {
+             parse: (text: string) => Promise<Sheet>): Promise<Sheet> {
     const signal = this.controller.signal;
     signal.throwIfAborted();
     const file = source.split("/").filter(p => p !== ".").join("/").normalize("NFC");
@@ -44,7 +44,9 @@ export class ChartSources {
     this.sheets.set(id, sheet);
     // Only evict derived rows. Eviction never changes the input snapshot.
     if (this.sheets.size > 6) this.sheets.delete(this.sheets.keys().next().value!);
-    return sheet;
+    const result = await sheet;
+    signal.throwIfAborted();
+    return result;
   }
 }
 let sources = new ChartSources();

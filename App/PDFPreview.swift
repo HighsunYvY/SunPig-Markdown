@@ -17,16 +17,20 @@ final class PDFNavigation: NSObject, ObservableObject {
         chosenTarget = nil
         view.displayMode = singlePage ? .singlePage : .singlePageContinuous
         view.autoScales = true
-        if let choice, let anchor = anchors[choice.line], anchor.page == choice.page {
+        if let choice, destination(for: choice.line)?.page == choice.page {
             jump(choice.line)
         } else {
             view.go(to: current)
             update()
         }
     }
+    private struct Location {
+        let line, page: Int
+        let point: CGPoint
+    }
     private var starts: [Int] = []
-    private var sections: [Int: [PagePlan.Bookmark]] = [:]
-    private var anchors: [Int: PagePlan.Bookmark] = [:]
+    private var visual: [Int: [Location]] = [:]
+    private var source: [Location] = []
     private var chosenTarget: (page: Int, line: Int, scrollY: CGFloat)?
     private var scrollY: CGFloat { view?.documentView?.enclosingScrollView?.contentView.bounds.minY ?? 0 }
     private var restoreLine = 1
@@ -38,8 +42,8 @@ final class PDFNavigation: NSObject, ObservableObject {
         view = nil
         document = nil
         starts = []
-        sections = [:]
-        anchors = [:]
+        visual = [:]
+        source = []
         chosenTarget = nil
         outlineOverPaper = true
         restoreLine = line
@@ -47,11 +51,35 @@ final class PDFNavigation: NSObject, ObservableObject {
         page = 0
     }
 
-    func prepare(_ plan: PagePlan, bookmarks: [PagePlan.Bookmark], document: PDFDocument) {
+    func prepare(_ plan: PagePlan, format: ReportFormat, bookmarks: [PagePlan.Bookmark], document: PDFDocument) {
         self.document = document
-        starts = plan.slices.map(\.line)
-        sections = Dictionary(grouping: bookmarks, by: \.page)
-        anchors = Dictionary(bookmarks.map { ($0.section.line, $0) }, uniquingKeysWith: { first, _ in first })
+        starts = plan.slices.map { max(1, $0.line) }
+        // Floating a figure can reverse source order, even across a page break.
+        // Keep all visual positions, but jump to the first part of a split
+        // block. An explicit heading wins over a generated page on the same line.
+        let body = format.body
+        let scale = body.width / plan.width
+        visual = [:]
+        var first = [Int: Location]()
+        for item in bookmarks where item.section.line > 0 {
+            first[item.section.line] = Location(line: item.section.line, page: item.page, point: item.point)
+        }
+        for anchor in plan.anchors {
+            let point = CGPoint(x: 0, y: body.maxY - anchor.offset * scale + 12)
+            let item = Location(line: anchor.line, page: anchor.page, point: point)
+            visual[item.page, default: []].append(item)
+            if first[item.line] == nil { first[item.line] = item }
+        }
+        source = first.values.sorted { $0.line < $1.line }
+    }
+
+    private func destination(for line: Int) -> Location? {
+        var lo = 0, hi = source.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if source[mid].line <= line { lo = mid + 1 } else { hi = mid }
+        }
+        return lo > 0 ? source[lo - 1] : nil
     }
 
     func attach(to view: PDFView) {
@@ -100,7 +128,7 @@ final class PDFNavigation: NSObject, ObservableObject {
         } else {
             chosenTarget = nil
             let y = view.convert(point, to: current).y
-            active = sections[index]?.last(where: { $0.point.y >= y })?.section.line ?? starts[index]
+            active = visual[index]?.last(where: { $0.point.y >= y })?.line ?? starts[index]
         }
         if page != index { page = index }
         if line != active { line = active }
@@ -110,20 +138,12 @@ final class PDFNavigation: NSObject, ObservableObject {
         restoreLine = line
         chosenTarget = nil
         guard let view, let pdf = view.document else { return }
-        // A generated contents page or endnote can reuse a source line.
-        // An explicit heading always wins over the page-start estimate.
-        if let item = anchors[line], let target = pdf.page(at: item.page) {
+        if let item = destination(for: line), let target = pdf.page(at: item.page) {
             view.go(to: PDFDestination(page: target, at: item.point))
             chosenTarget = (item.page, line, scrollY)
             update()
-            return
-        }
-        let index = starts.lastIndex(where: { $0 <= line }) ?? 0
-        guard let target = pdf.page(at: index) else { return }
-        if let item = sections[index]?.last(where: { $0.section.line <= line }) {
-            view.go(to: PDFDestination(page: target, at: item.point))
-        } else {
-            view.go(to: target)
+        } else if let first = pdf.page(at: 0) {
+            view.go(to: first)
         }
     }
 

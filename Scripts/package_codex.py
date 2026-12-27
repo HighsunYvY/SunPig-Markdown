@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.0.0"  # Version of the skills, independent of the macOS bundle.
+VERSION = "1.0.1"  # Version of the skills, independent of the macOS bundle.
 NAME = "sunpig"
 MARKET = "sunpig-local"
 SOURCES = {
@@ -57,7 +57,7 @@ def resources():
             path = ROOT / key
             if path.resolve(strict=True) != path or not path.is_file():
                 raise ValueError("技能资源应为普通文件：" + key)
-            data = path.read_bytes()
+            data = path.read_bytes().replace(b"\r\n", b"\n")
             text = data.decode("utf-8")
             if not text.strip() or "\0" in text or "[TODO" in text:
                 raise ValueError("技能内容不完整：" + key)

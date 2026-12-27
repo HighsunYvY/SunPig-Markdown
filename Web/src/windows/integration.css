@@ -1,0 +1,57 @@
+.win-confirm.win-integration {
+  width:526px;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);
+  font:400 13px/1.55 var(--sans);
+  font-variant-numeric:tabular-nums;
+  overscroll-behavior:contain;
+}
+.win-integration header,.win-integration footer,.win-integration .skill-copy {
+  display:flex;align-items:center;gap:9px;flex-wrap:wrap;
+}
+.win-integration header {margin-bottom:14px}
+.win-integration h2 {font-size:18px;font-weight:600}
+.win-integration header span,.win-integration code {color:var(--muted)}
+.win-integration header button,.win-integration .skill-copy button {margin-left:auto}
+.win-integration svg {
+  width:18px;height:18px;fill:none;stroke:currentColor;
+  stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;
+}
+.win-integration ul {
+  padding:0 14px;margin:14px 0;list-style:none;
+  background:color-mix(in srgb,var(--surface) 77%,transparent);
+  border:1px solid var(--win-line);border-radius:13px;
+}
+.win-integration li {
+  display:grid;grid-template-columns:24px minmax(0,1fr) auto;
+  align-items:center;gap:12px;padding:14px 0;
+}
+.win-integration li + li {border-top:1px solid var(--win-line)}
+.win-integration li > svg {width:22px;height:22px}
+.win-integration strong,.win-integration .skill-state {font-weight:600}
+.win-integration code {font:13px var(--mono);display:inline-block;margin-left:9px}
+.win-integration p {margin:4px 0 0;font-weight:400}
+.win-integration .skill-state {text-align:right}
+.win-integration .skill-state svg {
+  width:15px;height:15px;vertical-align:-2px;margin-right:5px;
+  color:#168344;stroke-width:2.6;
+}
+.win-integration .skill-notice {margin-top:9px;min-height:52px;user-select:text}
+.win-integration .skill-warning {border-left:3px solid #d18b2d;padding-left:10px}
+.win-integration footer {
+  margin-top:15px;padding-top:15px;border-top:1px solid var(--win-line);justify-content:flex-end;
+}
+.win-integration footer button:first-child {margin-right:0;color:var(--ink)}
+.win-integration footer button.skill-delete {color:#b82e25}
+.win-integration footer button.skill-delete:first-child {margin-right:auto}
+@media screen and (prefers-color-scheme:dark) {
+  .win-integration footer button.skill-delete {color:#ff9992}
+  .win-integration .skill-state svg {color:#69d990}
+}
+@media (max-width:510px) {
+  .win-confirm.win-integration {padding:16px}
+  .win-integration code {display:block;margin-left:0}
+  .win-integration li {gap:8px;grid-template-columns:minmax(0,1fr) auto}
+  .win-integration li > svg {display:none}
+}
+@media (prefers-reduced-transparency:reduce) {
+  .win-integration {background:var(--surface);backdrop-filter:none}
+}

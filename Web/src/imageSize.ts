@@ -1,10 +1,64 @@
+import { trackEdit } from "./format";
+import { compute } from "./layoutBridge";
 import { isolateHistory } from "@codemirror/commands";
+import { syntaxTree } from "@codemirror/language";
+import type { Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import type { SyntaxNode } from "@lezer/common";
 
-// Keep the URL and optional Markdown title intact, e.g. ![截图|320](images/a.png).
-export const widthSuffix = /\|([1-9]\d{0,3})$/;
+type Alignment = "left" | "center" | "right";
+type ImageChange = {width: number | null} | {align: Alignment | null};
 
-export function addImageHandle(view: EditorView, widget: HTMLElement, source: string, altEnd: number) {
+// Both panes edit only the label, leaving any URL, title or explicit key intact.
+type Span = {from: number; to: number};
+type ImageParts = {caption: Span; align: Span; width: Span; reference?: Span & {insert:string}};
+
+export async function imageParts(doc: Text, image: SyntaxNode, visible?: string) {
+  const close = image.getChildren("LinkMark")[1];
+  if (!close) return;
+  // For an explicit destination only its opening delimiter is needed.
+  const tailEnd = image.to - close.to > 2 ? close.to + 1 : image.to;
+  return compute<ImageParts | null>("imageMapping", {
+    start:image.from, alt:doc.sliceString(image.from + 2, close.from),
+    tail:doc.sliceString(close.to, tailEnd), visible
+  });
+}
+
+export function updateImage(view: EditorView, from: number, source: string, change: ImageChange) {
+  return trackEdit(view, changeImage(view,from,source,change));
+}
+
+async function changeImage(view: EditorView, from: number, source: string, change: ImageChange) {
+  const {state} = view, to = from + source.length;
+  if (state.readOnly || view.compositionStarted || to > state.doc.length || state.sliceDoc(from, to) !== source) return;
+  // Resolve the current closing bracket so escaped brackets, titles and nested
+  // formatting in the image description survive repeated toolbar edits.
+  const mark = syntaxTree(state).resolveInner(from + 1);
+  const image = mark.name === "Image" ? mark : mark.parent;
+  if (image?.name !== "Image" || image.from !== from || image.to !== to) return;
+  const parts = await imageParts(state.doc, image);
+  if (parts && view.state.doc === state.doc && !view.state.readOnly && !view.compositionStarted)
+    await applyImageChange(view, parts, change, from);
+}
+
+// Preview edits retain the source selection. Editor tools select the image.
+export function applyImageChange(view: EditorView, parts: ImageParts,
+                                 change: ImageChange, anchor?: number) {
+  const resize = "width" in change;
+  const range = resize ? parts.width : parts.align;
+  if (resize && change.width!=null && !Number.isFinite(change.width)) return;
+  const {doc}=view.state;
+  const original=doc.sliceString(range.from,range.to);
+  return trackEdit(view,compute<(Span & {insert:string})[]>("imageEdit",{
+    ...change,range,reference:parts.reference,original
+  }).then(changes=>{
+    if (!changes.length || view.state.doc!==doc || view.state.readOnly || view.compositionStarted) return;
+    view.dispatch({changes,selection:anchor==null?undefined:{anchor},
+      userEvent:resize?"input.resizeImage":"input.alignImage",annotations:isolateHistory.of("full")});
+  }));
+}
+
+export function addImageHandle(view: EditorView, widget: HTMLElement, source: string) {
   const image = widget.querySelector("img");
   if (!image) return;
   image.draggable = false;
@@ -20,8 +74,6 @@ export function addImageHandle(view: EditorView, widget: HTMLElement, source: st
   image.replaceWith(frame);
   frame.append(image, label, handle);
 
-  const prefix = source.slice(0, altEnd);
-  const suffix = widthSuffix.exec(prefix);
   const original = image.getAttribute("width");
   let drag: {id: number; x: number; y: number; width: number; ratio: number; max: number} | undefined;
 
@@ -36,14 +88,8 @@ export function addImageHandle(view: EditorView, widget: HTMLElement, source: st
   function commit(width: number | null) {
     if (!widget.isConnected) return;
     const start = view.posAtDOM(widget);
-    if (view.state.sliceDoc(start, start + source.length) !== source) return;
-    const insert = width === null ? "" : "|" + width;
-    if ((suffix?.[0] ?? "") === insert) return;
     const refocus = document.activeElement === handle;
-    view.dispatch({
-      changes: {from: start + (suffix?.index ?? altEnd), to: start + altEnd, insert},
-      userEvent: "input.resizeImage", annotations: isolateHistory.of("full")
-    });
+    updateImage(view, start, source, {width});
     if (refocus) {
       for (const button of view.contentDOM.querySelectorAll<HTMLButtonElement>(".sp-image-handle")) {
         if (view.posAtDOM(button) === start) {

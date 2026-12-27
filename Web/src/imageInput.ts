@@ -1,3 +1,4 @@
+import { fileInsertion, readBase64, type Attachment } from "./attachments";
 import { isolateHistory } from "@codemirror/commands";
 import { Annotation } from "@codemirror/state";
 import { dropCursor, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
@@ -24,15 +25,7 @@ async function save(file: File): Promise<string> {
   if (file.size > 24 * 1024 * 1024) throw new Error("单张图片最多 24 MiB。");
   const bridge = (window as any).webkit?.messageHandlers?.imageBridge as ImageBridge | undefined;
   if (!bridge) throw new Error("图片保存服务不可用。");
-  const encoded = await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",", 2)[1]);
-    reader.onerror = reader.onabort = () => reject(new Error("读取图片失败。"));
-    reader.readAsDataURL(file);
-  });
-  const path = await bridge.postMessage(encoded);
-  const alt = file.name.replace(/\.[^.]+$/, "").replace(/[\x00-\x1f\\[\]`*_|<>]/g, " ").trim();
-  return "![" + (alt || "图片") + "](" + path + ")";
+  return bridge.postMessage(await readBase64(file, "读取图片失败。"));
 }
 
 export function imageInput(failure: (reason: unknown) => void, busy: (active: boolean) => void) {
@@ -97,19 +90,24 @@ export function imageInput(failure: (reason: unknown) => void, busy: (active: bo
       if (++this.jobs === 1) busy(true);
       // Serialize clipboard reads to bound memory and preserve the order of drops.
       this.queue = this.queue.then(async () => {
-        const links: string[] = [];
+        const entries: Attachment[] = [];
         const errors: string[] = [];
         for (const file of files) {
           if (!this.pending.has(target)) return;
-          try { links.push(await save(file)); }
+          try { entries.push({name:file.name,path:await save(file)}); }
           catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
         }
-        if (!this.pending.delete(target)) return;
-        if (links.length) {
-          const {from, to, follow} = target;
-          const doc = view.state.doc;
-          const ownLine = from === doc.lineAt(from).from && to === doc.lineAt(to).to;
-          const insert = links.join(ownLine ? "\n\n" : " ") + (ownLine && to === doc.length ? "\n" : "");
+        if (entries.length && this.pending.has(target)) {
+          let insert:string,doc;
+          // A drop can move while the native file dialog or the formatter is
+          // running. The plugin keeps mapping the target through those edits.
+          do {
+            doc=view.state.doc;
+            insert = await fileInsertion(doc, target, entries, "image");
+            if (!this.pending.has(target) || view.state.readOnly || !view.state.facet(EditorView.editable)) return;
+          } while (view.state.doc!==doc);
+          const {from,to,follow}=target;
+          this.pending.delete(target);
           view.dispatch({
             changes: {from, to, insert},
             selection: follow ? {anchor: from + insert.length} : undefined,
@@ -118,6 +116,7 @@ export function imageInput(failure: (reason: unknown) => void, busy: (active: bo
         }
         if (errors.length) failure([...new Set(errors)].join("\n"));
       }).catch(failure).finally(() => {
+        this.pending.delete(target);
         if (this.jobs && --this.jobs === 0) busy(false);
       });
     }

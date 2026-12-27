@@ -1,40 +1,14 @@
-import { isolateHistory } from "@codemirror/commands";
+import { compute } from "./layoutBridge";
+import { formulaLimit as limit } from "./blockSource";
 import { syntaxTree } from "@codemirror/language";
 import { searchPanelOpen } from "@codemirror/search";
 import type { EditorState, Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import katex from "katex";
-import { renderFormula } from "./render";
-import { blockInsertionPoint } from "./format";
+import { showFormula } from "./blockEdit";
 import "./formula.css";
 
-const limit = 16_384;
 type Formula = { from: number; to: number; display: boolean; missing?: string };
-
-export function insertFormula(view: EditorView, display: boolean): void {
-  const {state} = view;
-  if (state.readOnly || !state.facet(EditorView.editable) || view.compositionStarted) return;
-  let {from, to} = state.selection.main;
-  if (display && from === to) from = to = blockInsertionPoint(state, from);
-  const body = state.sliceDoc(from, to);
-  let open = "$", close = "$";
-  if (display || body.includes("\n")) {
-    open = (from > state.doc.lineAt(from).from ? "\n" : "") + "$$\n";
-    close = "\n$$" + (to < state.doc.lineAt(to).to ? "\n" : "");
-  } else if (/^\s|\s$/.test(body) || /[\d$]/.test(state.sliceDoc(to, to + 1)) ||
-             (from > 0 && state.sliceDoc(from - 1, from) === "$")) {
-    // Dollar-delimited math cannot be followed by a digit or contain edge spaces.
-    open = "\\(";
-    close = "\\)";
-  }
-  view.dispatch({
-    changes: {from, to, insert: open + body + close},
-    selection: {anchor: from + open.length + body.length},
-    scrollIntoView: true, userEvent: "input.format", annotations: isolateHistory.of("full")
-  });
-  view.focus();
-}
 
 function excluded(state: EditorState, pos: number) {
   for (let node: SyntaxNode | null = syntaxTree(state).resolve(pos, 1); node; node = node.parent) {
@@ -45,11 +19,12 @@ function excluded(state: EditorState, pos: number) {
   return false;
 }
 
-function formulaAt(state: EditorState): Formula | null {
+async function formulaAt(state: EditorState, live: boolean): Promise<Formula | null> {
   const {head} = state.selection.main;
   const tree = syntaxTree(state);
   for (let node: SyntaxNode | null = tree.resolve(head, 1); node; node = node.parent) {
     if (node.name === "InlineMath" || node.name === "DisplayMath") {
+      if (live) return null;
       const display = node.name === "DisplayMath";
       if (!display && head === node.from) return null;
       const size = display || state.sliceDoc(node.from, node.from + 1) === "\\" ? 2 : 1;
@@ -57,60 +32,15 @@ function formulaAt(state: EditorState): Formula | null {
     }
   }
 
-  // Incomplete delimiters and empty blocks don't have a math node yet.
-  const {doc} = state;
-  const line = doc.lineAt(head);
-  const prefix = doc.sliceString(Math.max(line.from, head - limit - 2), head);
-  const after = doc.sliceString(head, Math.min(head + 2, line.to));
-  let index = Math.max(prefix.lastIndexOf("$"), prefix.lastIndexOf("\\["), prefix.lastIndexOf("\\("));
-  if (index >= 0) {
-    if (index > 0 && prefix.slice(index - 1, index + 1) === "$$") index--;
-    const start = head - prefix.length + index;
-    const open = prefix.slice(index, index + (prefix[index] === "$" && prefix[index + 1] !== "$" ? 1 : 2));
-    const body = prefix.slice(index + open.length);
-    const close = open === "\\(" ? "\\)" : open === "\\[" ? "\\]" : open;
-    const display = open === "$$" || open === "\\[";
-    const empty = !body && after.startsWith(close);
-    // A price or a shell variable alone is not a reliable opening delimiter.
-    const likely = open !== "$" || (/^[^\s]/.test(body) && /[\\^_{}=]/.test(body));
-    if ((empty || (likely && head === line.to)) && !excluded(state, start)) {
-      return {from: start + open.length, to: head, display, missing: empty ? undefined : close};
-    }
-  }
-  // Blank lines can split a display formula into several Markdown paragraphs.
-  if (line.number <= 1) return null;
-  const before = doc.sliceString(Math.max(0, line.from - limit - 2), line.from);
-  const at = Math.max(before.lastIndexOf("$$"), before.lastIndexOf("\\["));
-  if (at < 0) return null;
-  const start = line.from - before.length + at;
-  const previous = doc.lineAt(start);
-  const open = previous.text.trim();
-  if ((open !== "$$" && open !== "\\[") || excluded(state, start)) return null;
-  const close = open === "$$" ? "$$" : "\\]";
-  const from = previous.to + 1;
-  const end = /^[ \t]*(\$\$|\\\])[ \t]*$/m.exec(doc.sliceString(from, from + limit + 3));
-  if (end && end[1] === close && from + end.index > head) {
-    return {from, to: from + end.index - 1, display: true};
-  }
-  if (line.number !== previous.number + 1 || line.text.trim() === close) return null;
-  return {from, to: line.to, display: true, missing: close};
-}
-
-function describe(error: unknown) {
-  if (!(error instanceof katex.ParseError)) return "请检查公式语法。";
-  const message = error.rawMessage;
-  const unknownCommand = /^Undefined control sequence: (.+)/.exec(message);
-  if (unknownCommand) return "无法识别命令 " + unknownCommand[1].slice(0, 40);
-  if (message.startsWith("Double superscript")) return "上标重复，请用花括号分组。";
-  if (message.startsWith("Double subscript")) return "下标重复，请用花括号分组。";
-  if (/^Expected group after '\^'/.test(message)) return "请在 ^ 后补全上标。";
-  if (/^Expected group after '_'/.test(message)) return "请在 _ 后补全下标。";
-  if (/^Expected group|^Unexpected end/.test(message)) return "请补全命令参数。";
-  if (/^Extra }|^Expected 'EOF', got '}'/.test(message)) return "多出了一个右花括号 }。";
-  const expected = /^Expected '([^']+)'/.exec(message)?.[1];
-  if (expected && expected !== "EOF") return "此处需要 " + expected;
-  if (message.startsWith("Too many expansions")) return "宏展开次数过多，请检查嵌套。";
-  return "请检查此处的命令或括号。";
+  const {doc}=state;
+  let base=Math.max(0,head-limit-2), to=Math.min(doc.length,head+limit+4);
+  // Keep surrogate pairs intact at the edges of the native parser window.
+  if (base && /[\uDC00-\uDFFF]/.test(doc.sliceString(base,base+1))) base--;
+  if (to<doc.length && /[\uD800-\uDBFF]/.test(doc.sliceString(to-1,to))) to++;
+  const source=doc.sliceString(base,to);
+  if (!source.includes("$") && !source.includes("\\[") && !source.includes("\\(")) return null;
+  const candidates=await compute<(Formula & {start:number})[]>("inspectMath",{source,base,head});
+  return candidates.find(f=>!excluded(state,f.start))??null;
 }
 
 function preview(view: EditorView, panel: HTMLElement, formula: Formula) {
@@ -124,14 +54,9 @@ function preview(view: EditorView, panel: HTMLElement, formula: Formula) {
     const text = doc.sliceString(from, to);
     const body = display ? text.replace(/\n[ \t]*$/, "") : text;
     if (body.trim()) {
-      try {
-        panel.innerHTML = renderFormula(body, display);
-      } catch (error) {
-        issue = describe(error);
-        if (error instanceof katex.ParseError && Number.isInteger(error.position)) {
-          pos = Math.max(from, Math.min(to, from + error.position));
-        } else pos = from + body.search(/\S/);
-      }
+      const result = showFormula(panel, body, display);
+      issue = result.issue;
+      pos = from + result.offset;
     } else if (!missing) {
       panel.textContent = "输入 LaTeX 公式";
     }
@@ -161,6 +86,7 @@ export const formulaPreview: Extension = ViewPlugin.fromClass(class {
   panel = document.createElement("div");
   current?: Formula;
   frame = 0;
+  generation=0;
 
   constructor(readonly view: EditorView) {
     this.panel.className = "sp-glass sp-formula";
@@ -176,7 +102,7 @@ export const formulaPreview: Extension = ViewPlugin.fromClass(class {
     if (update.docChanged) this.current = undefined;
     // The composition observers hide the preview and schedule one final pass.
     if (update.view.compositionStarted) return;
-    if (update.docChanged || update.selectionSet || update.focusChanged ||
+    if (update.docChanged || update.selectionSet || update.focusChanged || update.transactions.some(t => t.reconfigured) ||
         syntaxTree(update.state) !== syntaxTree(update.startState) ||
         searchPanelOpen(update.state) !== searchPanelOpen(update.startState)) this.schedule();
     else if (update.geometryChanged || update.viewportChanged) this.position();
@@ -184,14 +110,16 @@ export const formulaPreview: Extension = ViewPlugin.fromClass(class {
 
   schedule() {
     if (this.frame) return;
-    this.frame = requestAnimationFrame(() => {
+    const generation=++this.generation;
+    this.frame = requestAnimationFrame(async () => {
       this.frame = 0;
       const {view} = this, {state} = view;
       const formula = view.hasFocus && !view.compositionStarted && !state.readOnly &&
         state.facet(EditorView.editable) && !searchPanelOpen(state) &&
-        state.selection.ranges.length === 1 && state.selection.main.empty && formulaAt(state);
+        state.selection.ranges.length === 1 && state.selection.main.empty && await formulaAt(state, view.dom.classList.contains("sp-live"));
+      if (generation!==this.generation || view.state.doc!==state.doc || !view.state.selection.eq(state.selection)) return;
       if (!formula) return this.hide();
-      if (this.current?.from !== formula.from || this.current.to !== formula.to) {
+      if (this.current?.from !== formula.from || this.current.to !== formula.to || this.current.missing!==formula.missing || this.current.display!==formula.display) {
         preview(view, this.panel, formula);
       }
       this.current = formula;
@@ -220,6 +148,7 @@ export const formulaPreview: Extension = ViewPlugin.fromClass(class {
   }
 
   hide() {
+    this.generation++;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
     this.current = undefined;
