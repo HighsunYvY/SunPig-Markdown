@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 316 22" width="316" height="22" role="img" aria-label="macOS 26+ · Swift 6.2+ · Apache 2.0">
+  <title>macOS 26+ · Swift 6.2+ · Apache 2.0</title>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" text-anchor="middle" fill="white">
+    <rect width="96" height="22" rx="5" fill="#454952"/>
+    <path d="M56 0h35q5 0 5 5v12q0 5-5 5H56z" fill="#226db8"/>
+    <text x="28" y="15">macOS</text><text x="76" y="15">26+</text>
+    <g transform="translate(102)">
+      <rect width="84" height="22" rx="5" fill="#454952"/>
+      <path d="M44 0h35q5 0 5 5v12q0 5-5 5H44z" fill="#bd511c"/>
+      <text x="22" y="15">Swift</text><text x="64" y="15">6.2+</text>
+    </g>
+    <g transform="translate(192)">
+      <rect width="124" height="22" rx="5" fill="#454952"/>
+      <path d="M50 0h69q5 0 5 5v12q0 5-5 5H50z" fill="#226db8"/>
+      <text x="25" y="15">License</text><text x="87" y="15">Apache 2.0</text>
+    </g>
+  </g>
+</svg>

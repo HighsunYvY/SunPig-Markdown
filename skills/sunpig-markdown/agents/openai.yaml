@@ -1,0 +1,4 @@
+interface:
+  display_name: "SunPig Markdown 写作"
+  short_description: "撰写和整理 SunPig 文稿，核对图表引用、公式、图片与交付格式"
+  default_prompt: "请用 $sunpig-markdown 把已有材料整理成 SunPig Markdown 报告，保留数据口径并检查交叉引用和本地资源。"

@@ -46,6 +46,25 @@ CSV 和 TSV 的第一行为表头。JSON 支持单个汇总对象、对象数组
 - `units` 记录源数据单位。配置 `format: percent` 和 `format: pp` 都接受比例值，显示时乘 100。例如 0.034 显示为 3.4% 或 3.4 pp。已按百分数存储的 3.4 可用 `format: number` 搭配 `unit: "%"`。
 - 一份快照使用 `chart` 指定单个图形，或用 `charts` 数组指定多张图。数据整理与图形选择分开。修改图型后保留同样的筛选和统计口径。
 
+## 在正文中引用图表
+
+为需要交叉引用的图形添加 `"caption":"图：训练损失 {#fig:loss}"`，正文写 `[@fig:loss]` 或 `[@page:fig:loss]`。表格使用 `"caption":"表：测试结果 {#tbl:scores}"` 和 `[@tbl:scores]`。沿用已有编号或标签，先在正文确认标签唯一。仅需显示图形时省略图注。
+
+`view: both` 只有一个图注。若图、表需要分别编号，在同一个计划中用 `charts` 输出两个围栏。例如，下面两项共用一份经筛选的快照。示例字段和注释按实际任务替换。
+
+~~~json
+{
+  "source":"eval-final",
+  "select":["model","score"],
+  "charts":[
+    {"type":"column","x":"model","y":"score","digits":3,"caption":"图：各模型得分 {#fig:scores}"},
+    {"type":"table","columns":["model","score"],"formats":{"score":{"digits":3}},"caption":"表：得分明细 {#tbl:scores}"}
+  ]
+}
+~~~
+
+`verify --markdown` 按 Markdown 文件的真实目录解析快照，并核对每个生成的围栏。若手工调整了图注或字段，先同步调整计划再验证。另用文稿技能预检标签、引用和相对资源。图形数据的 `where` 只控制显示，分享前也要检查快照中的其余行。
+
 ## 仅按已确认的定义计算
 
 `derive` 是按顺序执行的规则数组。默认原样投影，派生列需另取名称并按需加入 `select`。这些写法各自独立。
@@ -131,6 +150,8 @@ CSV 和 TSV 的第一行为表头。JSON 支持单个汇总对象、对象数组
   "columns": ["run", "ok", "total", "acc", "delta"],
   "groups": {"计数": ["ok", "total"]},
   "formats": {
+    "ok": {"digits": 0},
+    "total": {"digits": 0},
     "acc": {"format": "fraction", "numerator": "ok", "denominator": "total", "best": "max"},
     "delta": {"format": "pp", "digits": 1}
   }

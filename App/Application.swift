@@ -19,6 +19,12 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async { DraftStorage.offerRecovery() }
     }
 
+    private lazy var codexWindow = CodexIntegrationWindow()
+
+    @objc private func showCodexIntegration(_ sender: Any?) {
+        codexWindow.present()
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let urls = NSDocumentController.shared.recentDocumentURLs
@@ -55,6 +61,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let app = menu("SunPig Markdown")
         app.addItem(withTitle: "关于 SunPig Markdown", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(.separator())
+        app.addItem(withTitle: "Codex 集成…", action: #selector(showCodexIntegration(_:)), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 SunPig Markdown", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         app.addItem(withTitle: "退出 SunPig Markdown", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

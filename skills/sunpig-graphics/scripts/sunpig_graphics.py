@@ -583,7 +583,7 @@ def dimensions(o, rows, fields):
 
 BASE_CHART = ("type title x y series where names xLabel yLabel xScale xRange xFormat xDigits "
               "scale range format digits unit values order details interval markers lines stacked size phases")
-CHART = BASE_CHART + " view columns formats groups panels sharedLegend"
+CHART = BASE_CHART + " caption view columns formats groups panels sharedLegend"
 KINDS = EXTENDED | set("line area scatter pie donut column bar interval table".split())
 
 
@@ -628,6 +628,17 @@ def chart(o, rows, selected, ref, units):
     view = o.get("view", "table" if kind == "table" else "chart")
     require(kind in KINDS and view in {"table", "chart", "both"} and (kind != "table" or view == "table"),
             "请核对图形类型与 view。")
+    # Only the parent block can carry a caption. A combined chart and table
+    # has one figure caption; a separately referenced table needs its own block.
+    if "caption" in o:
+        caption = o["caption"]
+        require(label(caption), "caption 需要一行简短的图注或表题。")
+        if "{#" in caption:
+            prefix, key = ("表|table", "tbl") if view == "table" else (r"图|figure|fig\.?", "fig")
+            require(caption.count("{#") == 1 and
+                    re.match(r"(?i)^(?:" + prefix + r")\s*(?:[：:]|[0-9]+(?:[.-][0-9]+)*\b)", caption) and
+                    re.search(r"\{#" + key + r":[\w.-]{1,112}\}$", caption),
+                    "编号图注请写作 图：说明 {#fig:id}，独立表题请写作 表：说明 {#tbl:id}。")
     require(kind != "table" or not o.keys() & set("range xScale scale interval markers lines stacked order panels phases size".split()),
             "独立表格不使用坐标、分面、参考线、堆叠或区间。")
     for key in {"formats", "groups"} & o.keys():
@@ -756,10 +767,16 @@ def prepare(args):
     base = args.base or (args.markdown.parent if args.markdown else out.parent)
     require(out.suffix.lower() == ".json" and not out.is_symlink() and base.is_dir()
             and out.resolve() not in {args.input.resolve(), args.spec.resolve()}, "请指定独立的 JSON 快照和有效的报告目录。")
-    ref = out.resolve().relative_to(base.resolve())
-    require(label(ref.as_posix()) and all(not p.startswith(".") and not re.search(r"[:\\]", p) for p in ref.parts),
+    if args.markdown:
+        require(base.resolve() == args.markdown.parent.resolve(), "核对围栏时 --base 必须是该 Markdown 所在目录。")
+    ref = out.absolute().relative_to(base.absolute())
+    require(label(ref.as_posix()) and all(not p.startswith(".") and not re.search(r"[:\\]", p) for p in ref.parts)
+            and not any((base / p).is_symlink() for p in ref.parents),
             "快照须位于报告目录或其普通子目录内。")
     blocks = [chart(o, rows, spec["select"], ref.as_posix(), units) for o in charts]
+    labels = [match[1] for item in charts
+              if (match := re.search(r"\{#((?:fig|tbl):[\w.-]{1,112})\}$", item.get("caption", "")))]
+    require(len(labels) == len(set(labels)), "同一计划中的图表引用标签重复，请为各图和表指定独立标签。")
     provenance = {k: v for k, v in spec.items() if k not in {"chart", "charts"}}
     provenance.update(records=len(raw), matched=matched, rows=len(rows))
     for o in charts:
@@ -818,7 +835,7 @@ if __name__ == "__main__":
         main()
     except Issue as e:
         sys.exit(str(e))
-    except (OSError, UnicodeError):
+    except (OSError, UnicodeError, RuntimeError):
         sys.exit("无法读取或保存 UTF-8 文件，请核对输入、配置和输出目录。")
     except (ValueError, TypeError, AttributeError, LookupError, DecimalException, OverflowError, csv.Error, RecursionError):
         sys.exit("请核对文件格式、字段名、配置类型及相对路径，当前数据无法安全处理。")

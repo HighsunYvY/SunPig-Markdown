@@ -1,11 +1,13 @@
 SHELL := /bin/bash
 CONFIG ?= release
 SWIFT_FLAGS ?=
+PYTHON ?= python3
+CODEX_ARCHIVE ?= build/SunPig-Codex.zip
 APP := build/SunPig Markdown.app
 CONTENTS := $(APP)/Contents
 export ASTRO_TELEMETRY_DISABLED := 1
 
-.PHONY: all deps web native bundle preview run check
+.PHONY: all deps web native bundle preview run check codex-plugin
 all: bundle
 
 deps: Web/node_modules/.sunpig-install
@@ -20,12 +22,19 @@ web: deps
 native:
 	swift build $(SWIFT_FLAGS) -c $(CONFIG)
 
+# Validate the same two skills used by both distribution paths.
 check: deps
+	$(PYTHON) Scripts/package_codex.py
 	cd Web && npm run check
 	swift build $(SWIFT_FLAGS) -c debug
 
+# Build a standalone local marketplace without compiling Swift or the web editor.
+codex-plugin:
+	$(PYTHON) Scripts/package_codex.py --archive "$(CODEX_ARCHIVE)"
+
 bundle: web native
 	mkdir -p "$(CONTENTS)/MacOS" "$(CONTENTS)/Resources/Web"
+	$(PYTHON) Scripts/package_codex.py --output "$(CONTENTS)/Resources/SunPigCodex"
 	cp Resources/Info.plist "$(CONTENTS)/Info.plist"
 ifeq ($(PREVIEW),1)
 	plutil -replace CFBundleIdentifier -string app.sunpig.markdown.preview "$(CONTENTS)/Info.plist"
