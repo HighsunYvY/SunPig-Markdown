@@ -1,7 +1,8 @@
 /* The sidebar participates in the workspace layout. The index, wave and
    counters float above the margins and never change the writing column. */
 :is(#win-sidebar, .win-status, .win-pane-float, .win-wave) {
-  --win-current: color-mix(in srgb, var(--accent) 10%, transparent);
+  --win-current: #dceaff;
+  --win-side-blue: #006dd8;
   --win-segment: var(--surface);
   color: var(--ink);
   font: 400 13px/1.48 var(--sans);
@@ -27,7 +28,7 @@
 .win-pane-btn:where(:enabled:active):where(:not(.win-wave)) { background: var(--hair) }
 .win-pane-btn:disabled { opacity: .38 }
 .win-pane-btn:focus-visible, .win-side-grip:focus-visible {
-  outline: 2px solid var(--caret);
+  outline: 2px solid var(--win-focus);
   outline-offset: -2px;
 }
 .win-pane-btn svg, .win-heading-search svg, .win-files-empty > svg {
@@ -52,7 +53,7 @@
   z-index: 25;
   max-height: calc(100vh - var(--win-bar) - 20px);
   border-radius: 16px;
-  border: 1px solid var(--hair);
+  border: 1px solid var(--win-line);
   background: var(--win-glass);
   backdrop-filter: blur(26px) saturate(155%);
   box-shadow: var(--win-shadow);
@@ -64,31 +65,43 @@
   flex: 1;
   flex-direction: column;
   min-width: 0;
+  min-height: 0;
   margin: 6px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--ink) 3%, var(--surface));
-  box-shadow: inset 0 1px 0 #ffffff0d;
+  border: 1px solid var(--win-line);
+  border-radius: 17px;
+  background: color-mix(in srgb, var(--surface) 98%, #a7b3c4);
+  box-shadow: var(--win-rim), 0 3px 14px #16253a0a;
 }
-.win-side-grip { width: 8px; flex: none; cursor: col-resize; touch-action: none; border-radius: 6px }
-.win-side-grip:is(:hover,:active) {
-  background: linear-gradient(var(--hair),var(--hair)) center / 2px calc(100% - 40px) no-repeat;
+.win-side-grip {
+  width: 8px; flex: none; cursor: col-resize; touch-action: none; border-radius: 6px;
+  display: grid; place-items: center;
+  background: linear-gradient(var(--win-line),var(--win-line)) center / 1px 100% no-repeat;
 }
-.win-side-header { padding: 11px 10px 12px; gap: 9px }
+.win-side-grip::after { content: ""; width: 3px; height: 36px; border-radius: 3px }
+.win-side-grip:is(:hover,:active,:focus-visible)::after { background: var(--win-focus) }
+.win-side-header { justify-content: center; padding: 9px 8px; gap: 6px }
 .win-pane-select {
   display: flex;
   flex: none;
   padding: 2px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--ink) 5.5%, transparent);
+  border-radius: 9px;
+  background: var(--win-hover);
 }
-.win-side-header .win-pane-select { flex: 1 }
-.win-pane-select .win-pane-btn { height: 27px; flex: 1; color: var(--muted) }
+.win-side-header .win-pane-select { width: 108px }
+.win-pane-select .win-pane-btn { height: 26px; flex: 1; color: var(--ink) }
 .win-pane-select .win-pane-btn[aria-pressed=true] {
   background: var(--win-segment);
   color: var(--ink);
   box-shadow: 0 1px 4px #0002, 0 0 1px #0002;
   font-weight: 500;
 }
+.win-side-header .win-pane-btn[aria-pressed=true] {
+  color: white;
+  background: var(--win-side-blue);
+  box-shadow: inset 0 1px #ffffff26, 0 1px 2px #00356925;
+}
+.win-side-header .win-pane-btn[aria-pressed=true]:focus-visible { outline-color: white; outline-offset: -3px }
+.win-side-header > .win-pane-btn:hover { color: var(--ink) }
 .win-pane-note, .win-files-empty {
   display: flex;
   flex-direction: column;
@@ -131,7 +144,8 @@
   overflow-x: hidden;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding: 0 8px 10px;
+  padding: 0 9px 10px;
+  scroll-padding-block: 4px;
 }
 .win-file-row.win-pane-btn {
   display: flex;
@@ -154,8 +168,13 @@
   overflow: hidden;
 }
 .win-file-row[aria-current=page], .win-heading-row[aria-current=location] { background: var(--win-current) }
+.win-file-row[aria-current=page] { font-weight: 500 }
+.win-file-row[aria-current=page] svg { color: var(--accent) }
+.win-heading-row[aria-current=location]:hover, .win-file-row[aria-current=page]:hover {
+  background: color-mix(in srgb, var(--win-current) 91%, var(--accent));
+}
 
-.win-chapters { position: relative; gap: 10px }
+.win-chapters { position: relative; gap: 8px }
 .win-chapters[inert] { opacity: .55 }
 .win-chapters.win-pane-float {
   position: fixed;
@@ -166,20 +185,26 @@
   height: 380px;
   padding: 12px 0 0;
 }
-.win-heading-search { margin: 0 10px; color: var(--muted) }
+.win-heading-search { margin: 0 8px 0 9px; color: var(--muted); gap: 4px }
 .win-heading-search label {
   display: flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
+  height: 30px;
   padding: 0 7px;
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--hair);
-  background: color-mix(in srgb, var(--ink) 2%, transparent);
-  border-radius: 14px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  border-radius: 8px;
 }
-.win-heading-search label:focus-within { outline: 1.5px solid var(--caret); outline-offset: -1px }
+.win-heading-search label:hover { background: var(--win-hover) }
+.win-heading-search label:focus-within {
+  border-color: var(--win-focus);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--win-focus) 16%, transparent);
+  background: var(--surface);
+  color: var(--accent);
+}
 .win-heading-search input {
   flex: 1;
   min-width: 0;
@@ -191,10 +216,13 @@
   outline: none;
 }
 .win-heading-search input::placeholder { color: var(--muted) }
-.win-heading-search .win-pane-btn[aria-pressed=true], .win-bookmark[aria-pressed=true] { color: var(--accent) }
+.win-heading-search .win-pane-btn:is([aria-pressed=true],[aria-expanded=true]) {
+  color: var(--accent);
+  background: var(--win-current);
+}
 .win-side-body .win-chapters .win-pane-select {
   position: absolute;
-  top: 32px;
+  top: 34px;
   right: 10px;
   flex-direction: column;
   padding: 5px;
@@ -209,6 +237,7 @@
 .win-chapters.win-pane-float .win-pane-select { margin: 0 10px }
 .win-heading-list { display: flex; flex-direction: column; gap: 1px }
 .win-heading-row { min-height: 30px; border-radius: 7px; gap: 0; padding-right: 2px }
+.win-heading-row .win-bookmark svg { width: 16px; height: 16px }
 .win-heading-row, .win-file-row { content-visibility: auto; contain-intrinsic-block-size: auto 30px }
 .win-heading-row:hover:not([aria-current]) { background: var(--win-hover) }
 .win-heading-row button:first-child, .win-chapter-card .win-pane-row button:first-child {
@@ -230,7 +259,7 @@
 }
 .win-bookmark[aria-pressed=true] svg { fill: var(--accent); stroke: var(--accent) }
 @media (hover:hover) {
-  .win-heading-row:not([aria-current],:hover,:focus-within) .win-bookmark[aria-pressed=false] { opacity: 0 }
+  .win-heading-row:not(:hover,:focus-within) .win-bookmark[aria-pressed=false] { opacity: .65 }
 }
 
 .win-wave.win-pane-btn {
@@ -304,15 +333,30 @@
 
 @media (prefers-color-scheme: dark) {
   :is(#win-sidebar, .win-pane-float) {
-    --win-current: #619fde3b;
+    --win-current: #34465f;
+    --win-side-blue: #0872e0;
     --win-segment: #ffffff25;
   }
+  .win-side-body { background: #303134; box-shadow: var(--win-rim), 0 3px 14px #0002 }
+  .win-side-header .win-pane-select { background: #ffffff1c }
   .win-wave > span { opacity: .28 }
+}
+@media (max-width: 740px) {
+  .win-side-body { margin: 4px; border-radius: 14px }
+  .win-side-header { padding-block: 7px }
+  .win-status { gap: 5px; right: 10px; bottom: 10px }
+  .win-file-children { padding-left: 10px }
 }
 @media (prefers-reduced-motion: no-preference) {
   .win-wave > span { transition: transform .115s ease-out, opacity .115s ease-out }
   .win-chapter-card { transition: top .11s ease-out }
-  .win-bookmark { transition: opacity .12s ease }
+  .win-pane-btn, .win-heading-row, .win-heading-search label, .win-side-grip::after {
+    transition: background-color .12s ease, color .12s ease, opacity .12s ease, box-shadow .12s ease;
+  }
+  .win-file-row[aria-expanded] svg:first-child { transition: transform .13s ease-out }
+  .win-chapters.win-pane-float:not([hidden]), .win-stats:not([hidden]),
+  .win-side-body .win-chapters .win-pane-select:not([hidden]) { animation: win-pane-in .13s ease-out }
+  @keyframes win-pane-in { from { opacity: 0; translate: 0 -3px } }
 }
 @media (prefers-reduced-transparency: reduce) {
   .win-pane-float, .win-zoom, .win-status > button, .win-side-body .win-chapters .win-pane-select {

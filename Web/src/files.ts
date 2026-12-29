@@ -1,5 +1,6 @@
 import { compute } from "./layoutBridge";
-import { fileInsertion, type Attachment } from "./attachments";
+import { fileInsertion, imageDestinations, type Attachment } from "./attachments";
+import { previewImages } from "./imageSize";
 import { EditorView } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { renderDocument } from "./render";
@@ -59,21 +60,19 @@ export async function insertLinks(view: EditorView, links: Attachment[], x?: num
 // Restrict edits to this paragraph and this URL. Refuse ambiguous matches
 // instead of guessing, especially when multiple images have the same label.
 export async function replaceImage(view: EditorView, img: HTMLImageElement) {
-  const line = Number(img.closest("[data-line]")?.getAttribute("data-line"));
-  if (!line) return false;
   const doc = view.state.doc;
-  const from = doc.line(line).from;
-  let last = line;
-  while (last < doc.lines && doc.line(last + 1).text.trim() && last - line < 250) last++;
-  const part = doc.sliceString(from, doc.line(last).to);
-  const target = await compute<{start:number;length:number}|null>("replacement",{url:img.src,paragraph:part});
-  if (!target || doc !== view.state.doc || !img.isConnected) return false;
-  const start = from + target.start;
+  const source = await previewImages(view.state, img);
+  if (doc !== view.state.doc || !img.isConnected || view.state.readOnly) return false;
+  if (!source) throw Error("无法定位这张图片，请在源码中修改路径。");
+  const target = await compute<{start:number;length:number}|null>("replacement", {
+    url: img.src, index: source.index, destinations: imageDestinations(doc, source.nodes)
+  });
+  if (!target || doc !== view.state.doc || !img.isConnected || view.state.readOnly) return false;
   const newPath = (await local({ action: "locate" })) as string;
   if (!newPath) return false;
-  if (doc !== view.state.doc || !img.isConnected) throw Error("文稿已更改，请重新选择图片位置。");
+  if (doc !== view.state.doc || !img.isConnected || view.state.readOnly) throw Error("文稿已更改，请重新选择图片位置。");
   view.dispatch({
-    changes: { from: start, to: start + target.length, insert: newPath },
+    changes: { from: target.start, to: target.start + target.length, insert: newPath },
     annotations: isolateHistory.of("full"),
     userEvent: "input.format",
   });

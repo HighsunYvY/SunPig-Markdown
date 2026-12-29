@@ -6,6 +6,10 @@
 :root[data-platform=windows] [data-pdf=academic] .sp-sheet-label {
   font-family:"Times New Roman","SimSun","Microsoft YaHei",serif;
 }
+.sp-cut.win-table-continued::after {
+  content:"";position:absolute;bottom:0;left:var(--table-left);width:var(--table-width);
+  border-bottom:.8pt solid #141414;pointer-events:none;
+}
 #workspace.win-print-source {visibility:hidden;pointer-events:none;overflow:hidden}
 :root[data-mode=pdf]:has(.win-pdf) body {overflow:hidden}
 .win-pdf:not([hidden]) {
@@ -20,42 +24,68 @@
   scrollbar-gutter:stable both-edges;
   outline:none;
 }
-.win-pdf-notice {position:absolute;inset:45% 0 auto;text-align:center;color:var(--muted)}
+.win-pdf-notice:not([hidden]) {
+  position:absolute;inset:45% 12px auto;text-align:center;color:var(--muted);
+  display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px;
+}
 .win-pdf-notice button {
-  margin-inline-start:8px;
-  border:1px solid var(--win-line);border-radius:7px;
+  border:1px solid var(--win-line);border-radius:9px;box-shadow:var(--win-rim);
   font:inherit;padding:4px 8px;background:var(--win-field);color:var(--ink);
 }
 .win-pdf .win-pdf-bar:not([hidden]) {
   display:flex;align-items:center;justify-content:center;
-  flex-wrap:wrap;gap:3px;
-  padding:5px 7px;margin:6px 8px 12px;
-  align-self:center;border-radius:17px;
-  font-variant-numeric:tabular-nums;
+  flex-wrap:wrap;gap:4px;
+  padding:4px 6px;margin:6px 8px 12px;max-width:calc(100% - 16px);
+  align-self:center;border-radius:22px;
+  font-size:12.5px;font-variant-numeric:tabular-nums;
 }
-.win-pdf-bar button:not(.win-report-primary),.win-pdf-issues button {
+.win-pdf-group:not([hidden]) {display:flex;align-items:center;gap:2px}
+.win-pdf-group:not([hidden]) + .win-pdf-group {border-left:1px solid var(--win-line);padding-left:4px}
+.win-pdf .win-pdf-bar button {border-radius:16px;min-height:28px}
+.win-pdf .win-pdf-bar button:not(.win-report-primary),.win-pdf .win-pdf-issues button {
   border:0;background:transparent;box-shadow:none;
 }
+.win-pdf .win-pdf-bar button:not(.win-report-primary):enabled:hover,
+.win-pdf .win-pdf-issues button:hover,.win-pdf-notice button:hover {background:var(--win-hover)}
+.win-pdf .win-pdf-bar button:has(> svg:only-child) {width:29px;padding:0}
+.win-pdf :is(button,input):focus-visible,.win-print-dialog :is(input,button):focus-visible {
+  outline:2px solid var(--win-focus,var(--accent));outline-offset:1px;
+}
 .win-pdf-bar span {min-width:38px;text-align:center}
-.win-pdf-bar i {height:16px;width:1px;background:var(--win-line);margin-inline:3px}
-.win-pdf .win-pdf-bar input {width:50px;text-align:center;padding-inline:3px}
+.win-pdf .win-pdf-bar input {
+  width:46px;text-align:center;padding-inline:3px;border-radius:9px;
+  background:var(--win-tint);box-shadow:var(--win-rim);
+}
 .win-pdf-bar input::-webkit-inner-spin-button {appearance:none}
-.win-pdf-bar button[aria-pressed=true]:enabled {
+.win-pdf .win-pdf-bar button[aria-pressed=true]:enabled,
+.win-pdf .win-pdf-bar button[aria-expanded=true]:enabled {
   background:color-mix(in srgb,var(--accent) 13%,transparent);
   color:var(--accent);
 }
 .win-pdf .win-pdf-issues {
   position:absolute;right:10px;bottom:68px;
-  max-height:60%;width:min(370px,100% - 20px);overflow:auto;
-  padding:5px;
+  max-height:min(60%,280px);width:min(370px,100% - 20px);overflow:auto;
+  padding:6px;box-shadow:var(--win-shadow);
 }
-.win-pdf .win-pdf-issues button {text-align:left;display:block;width:100%;white-space:normal}
-.win-pdf-issues strong {display:block;padding:6px 9px}
-.win-print-dialog {
-  width:min(410px,100vw - 32px);padding:20px;
+.win-pdf .win-pdf-issues button {
+  text-align:left;display:grid;grid-template-columns:auto 1fr;gap:10px;
+  width:100%;white-space:normal;overflow-wrap:anywhere;min-height:32px;align-items:center;
 }
+.win-pdf-issues button span {white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--muted)}
+.win-pdf-issues strong {display:block;padding:6px 9px;font-weight:600}
+@container (max-width:620px) {
+  .win-pdf .win-pdf-bar:not([hidden]) {border-radius:15px}
+  .win-pdf-group:not([hidden]) + .win-pdf-group {border:0;padding-left:0}
+}
+.win-print-dialog {width:min(420px,100vw - 32px);padding:20px}
 .win-print-dialog::backdrop {background:#12181e40}
 .win-print-dialog p {color:var(--muted);margin:9px 0 16px}
+.win-print-dialog .win-print-warning {
+  padding:8px 10px;border-radius:8px;background:color-mix(in srgb,#d29118 14%,transparent);color:var(--ink);
+}
+.win-print-dialog form:has(input[aria-invalid=true]) #win-print-range-summary {
+  color:color-mix(in srgb,#da382c 68%,var(--ink));
+}
 .win-print-dialog input {display:block;width:100%;margin-top:6px;padding:6px 9px}
 .win-print-pages,.win-print-dialog footer {display:flex;gap:8px;align-items:end;flex-wrap:wrap}
 .win-print-pages label {flex:1 1 190px}

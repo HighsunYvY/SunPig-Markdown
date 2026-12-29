@@ -175,7 +175,7 @@ impl Copies {
             .chain(manifest.links.iter().filter(|path| match mode {
                 Transfer::Package(include) => include,
                 Transfer::Save(include) => include == Some(true)
-                    || ((session.path.is_none() || include.is_none()) && path.starts_with("attachments/")),
+                    || (untitled && path.starts_with("attachments/")),
             })).collect();
         if paths.len() > 2048 { return Err("引用文件超过 2048 项，请拆分项目。".into()); }
         let mut failures = if untitled { vec![] } else { manifest.problems.clone() };

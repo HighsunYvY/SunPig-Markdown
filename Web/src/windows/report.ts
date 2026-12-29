@@ -10,6 +10,8 @@ import "./report.css";
 type Actions = PreviewActions & {
   changed: () => void;
   toolbar?: () => void;
+  checkUpdates: () => void;
+  about: () => void;
 };
 
 const styles = { original: "Original", academic: "Academic" };
@@ -25,6 +27,25 @@ function button(text: string, action: () => void, name = "") {
   item.type = "button";
   item.onclick = action;
   return item;
+}
+
+function segments(name: string, label: string) {
+  const control = make("div", name);
+  control.role = "group";
+  control.ariaLabel = label;
+  control.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const options = [...control.querySelectorAll("button")];
+    const at = options.indexOf(event.target as HTMLButtonElement);
+    const delta = event.key === "ArrowLeft" ? -1 : 1;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
+      : (at + delta + options.length) % options.length;
+    options[next].focus();
+    options[next].click();
+  };
+  return control;
 }
 
 function row(title: string, control: HTMLElement, name = "report-row") {
@@ -140,12 +161,13 @@ export class Report {
     const close = button("", () => this.toggle(), "report-close");
     close.append(symbol("close"));
     close.setAttribute("aria-label", "关闭排版与导出");
+    close.title = "关闭排版与导出 (Esc)";
     header.append(make("h2", "", "排版与导出"), close);
     const styleRow = make("div", "report-style");
     this.stylePicker.setAttribute("aria-label", "PDF 样式");
     this.size.title = "正文可用宽度与高度";
     styleRow.append(this.stylePicker, this.size);
-    const tabs = make("div", "report-tabs");
+    const tabs = segments("report-tabs", "排版设置");
     ["页面", "文字", "文档", "预设"].forEach((name, index) => {
       const item = button(name, () => {
         this.tab = index;
@@ -155,14 +177,16 @@ export class Report {
       tabs.append(item);
     });
     const footer = make("footer", "report-footer");
-    footer.append(button("还原此样式", () => {
+    const reset = button("还原此样式", () => {
       this.settings[this.style] = defaults(this.style);
       this.settings.zoom = 1;
       this.settings.sourceFont = "";
       this.selected = undefined;
       this.linked = false;
       this.update(true);
-    }), this.previewButton, button("完成", () => this.toggle(), "report-primary"));
+    });
+    reset.title = "保留题名与作者，恢复纸张、字体及排版参数";
+    footer.append(reset, this.previewButton, button("完成", () => this.toggle(), "report-primary"));
     this.panel.append(header, styleRow, tabs, this.content, footer);
     document.body.append(this.panel);
     window.addEventListener("winOptionsChanged", () => {
@@ -232,6 +256,9 @@ export class Report {
     this.update(true);
   }
   begin(line?: number) {
+    // An overlay would cover the sheet in a narrow window. Close it only
+    // on entry, allowing settings to stay open during subsequent repagination.
+    if (!this.previewButton.hidden && this.visible && matchMedia("(max-width:930px)").matches) this.toggle();
     this.previewButton.hidden = true;
     this.proof.begin();
     if (line) this.proof.go(line);
@@ -272,8 +299,10 @@ export class Report {
     if (!this.visible) return;
     this.stylePicker.value = this.style;
     this.showSize();
-    this.panel.querySelectorAll(".win-report-tabs button").forEach((item, index) =>
-      item.setAttribute("aria-pressed", String(this.tab === index)));
+    this.panel.querySelectorAll<HTMLButtonElement>(".win-report-tabs button").forEach((item, index) => {
+      item.ariaPressed = String(this.tab === index);
+      item.tabIndex = this.tab === index ? 0 : -1;
+    });
     const offset = this.content.scrollTop;
     this.content.replaceChildren();
     if (this.tab === 0) this.pageOptions();
@@ -295,13 +324,20 @@ export class Report {
   }
   private pageOptions() {
     const f = this.format;
-    const orientation = make("div", "report-axis");
+    const orientation = segments("report-axis", "纸张方向");
+    const direction = make("div", "report-row", "方向");
+    direction.append(orientation);
     ["纵向", "横向"].forEach((name, index) => {
       const item = button(name, () => {
         f.landscape = !!index;
-        this.update(true);
+        [...orientation.querySelectorAll("button")].forEach((choice, i) => {
+          choice.ariaPressed = String(i === index);
+          choice.tabIndex = i === index ? 0 : -1;
+        });
+        this.update();
       });
       item.setAttribute("aria-pressed", String(f.landscape === !!index));
+      item.tabIndex = f.landscape === !!index ? 0 : -1;
       orientation.append(item);
     });
     const grid = make("div", "report-margins");
@@ -333,7 +369,7 @@ export class Report {
         row("尺寸", select(f.paper, { A4: "A4", A3: "A3", Letter: "Letter" }, size => {
           f.paper = size;
           this.update();
-        })), row("方向", orientation)),
+        })), direction),
       group("页边距（毫米）", grid, actions),
       group("分页", level("另起一页", "chapterLevel", chapter),
         level("正文目录", "contentsLevel", contents),
@@ -434,7 +470,10 @@ export class Report {
       make("p", "report-caption", "开启后，PDF 预览和导出会将大幅位图缩至约 192 dpi，矢量图表保持原样。"),
       group("本机通用选项",
         preference("停笔后自动保存已命名文稿", "win.autosave"),
-        preference("导出时记住上次使用的文件夹", "win.rememberExport"))
+        preference("导出时记住上次使用的文件夹", "win.rememberExport"),
+        preference("每天自动检查更新", "win.autoUpdate"),
+        button("检查更新…", this.actions.checkUpdates, "report-link"),
+        button("关于 SunPig Markdown", this.actions.about, "report-link"))
     );
   }
 

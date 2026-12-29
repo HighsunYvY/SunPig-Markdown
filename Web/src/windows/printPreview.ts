@@ -5,6 +5,7 @@ import { preceding } from "../preview";
 import { symbol } from "./symbols";
 import { invoke } from "./bridge";
 import { installedFonts, option } from "./printSettings";
+import { requestedPages } from "./printRange";
 import "./printPreview.css";
 
 export type PreviewActions = {
@@ -47,7 +48,9 @@ async function systemPrint(status: HTMLElement) {
       // mounted and provide a way back if the print service never opens.
       window.addEventListener("afterprint", () => resolve(), { signal: listeners.signal });
       status.textContent = "正在等待系统打印。";
-      status.append(action("返回预览", "关闭导出窗口", () => resolve()));
+      const back = action("返回预览", "关闭导出窗口", () => resolve());
+      status.append(back);
+      back.focus();
       window.print();
     });
   } finally {
@@ -55,24 +58,36 @@ async function systemPrint(status: HTMLElement) {
   }
 }
 
-// Physical sheets, independent of front-matter folios. Retain document order.
-function requestedPages(spec: string, total: number) {
-  if (!spec.trim()) return Array.from({ length: total }, (_, i) => i);
-  const pages = new Set<number>();
-  for (const term of spec.split(/[,，]/)) {
-    const match = /^\s*(\d+)\s*(?:[-–—至]\s*(\d+)\s*)?$/.exec(term);
-    if (!match) return [];
-    const first = Number(match[1]), last = Number(match[2] ?? match[1]);
-    if (first < 1 || last < first || last > total) return [];
-    for (let n = first; n <= last; n++) pages.add(n - 1);
-  }
-  return [...pages].sort((a, b) => a - b);
-}
-
 function pageOffset(plan: LayoutPlan, index: number, y: number) {
   const slice = plan.slices[index];
   const header = slice.header ? slice.header.bottom - slice.header.top : 0;
   return header + Math.max(0, y - slice.top);
+}
+
+// Both the virtual preview and the print job ask Sheets for individual pages.
+// Use the full plan even when a continuation falls outside the exported range.
+function printSheets(reader: HTMLElement, article: HTMLElement, layout: PDFLayout, plan: LayoutPlan, zoom: number) {
+  class PrintSheets extends Sheets {
+    override page(index: number) {
+      const sheet = super.page(index);
+      if (layout.style === "academic" && plan.slices[index + 1]?.header) {
+        // Match the closing rule in App/Pages.swift. A repeated header has
+        // its own clip, so only the final (body) clip receives the rule.
+        const cut = sheet.querySelectorAll<HTMLElement>(":scope > .sp-cut").item(plan.slices[index].header ? 1 : 0);
+        const table = cut?.querySelector<HTMLTableElement>(":scope > * > table:last-of-type");
+        if (cut && table) {
+          // Sheets stores the measured position in unzoomed CSS pixels.
+          // Compact tables are centered and narrower than the text column.
+          const zoom = parseFloat(table.style.zoom) || 1;
+          cut.style.setProperty("--table-left", parseFloat(table.style.left) * zoom + "px");
+          cut.style.setProperty("--table-width", parseFloat(table.style.width) * zoom + "px");
+          cut.classList.add("win-table-continued");
+        }
+      }
+      return sheet;
+    }
+  }
+  return new PrintSheets(reader, article, layout, plan, zoom);
 }
 
 // Sheet clones deliberately lose their source IDs. Give each referenced
@@ -125,6 +140,7 @@ export class PrintPreview {
   private frame = document.createElement("section");
   private reader = document.createElement("div");
   private bar = document.createElement("div");
+  private navigation = document.createElement("div");
   private notice = document.createElement("div");
   private issues = document.createElement("div");
   private number = document.createElement("input");
@@ -142,6 +158,7 @@ export class PrintPreview {
   private layout?: PDFLayout;
   private dialog?: HTMLDialogElement;
   private zoom = 1;
+  private fittingPage = false;
   private line?: number;
   private target?: { page: number; line: number; top: number };
   private lastPosition = 0;
@@ -189,12 +206,17 @@ export class PrintPreview {
     this.notice.className = "win-pdf-notice";
     this.notice.role = "status";
     this.bar.className = "win-pdf-bar";
+    this.bar.role = "group";
+    this.bar.ariaLabel = "PDF 预览工具";
     this.number.type = "number";
     this.number.min = "1";
     this.number.ariaLabel = "跳转到第几页";
     this.number.onfocus = () => this.number.select();
     this.number.onkeydown = e => {
-      if (e.key === "Enter") this.number.blur();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        this.reader.focus({ preventScroll: true });
+      }
     };
     this.number.onchange = () => {
       const value = this.number.valueAsNumber;
@@ -221,20 +243,31 @@ export class PrintPreview {
       } else if (e.target === this.number) {
         e.preventDefault();
         this.number.value = "";
-        this.number.blur();
+        this.reader.focus({ preventScroll: true });
       }
     }, true);
     this.exportButton.className = "win-report-primary";
-    this.bar.append(this.previous, this.number, this.count, this.next, document.createElement("i"),
-      icon("minus", "缩小", () => this.zoomBy(-1)), this.zoomLabel,
+    this.navigation.className = "win-pdf-group";
+    this.navigation.append(this.display, this.previous, this.number, this.count, this.next);
+    const scale = document.createElement("div");
+    scale.className = "win-pdf-group";
+    scale.append(icon("minus", "缩小", () => this.zoomBy(-1)), this.zoomLabel,
       icon("plus", "放大", () => this.zoomBy(1)),
       action("适合宽度", "按可用宽度显示纸张", () => this.zoomBy(0)),
-      icon("paper", "显示整页", () => this.fitPage()), this.display,
-      icon("live", "回到这一节的原文", () => this.actions.resume(this.currentLine)),
-      this.compact, this.warnings, this.exportButton);
+      icon("paper", "显示整页", () => this.fitPage()));
+    this.bar.append(this.navigation, scale, this.compact, this.warnings,
+      icon("live", "回到这一节的原文", () => this.actions.resume(this.currentLine)), this.exportButton);
     this.frame.append(this.reader, this.notice, this.bar, this.issues);
     document.body.append(this.frame);
     new ResizeObserver(() => this.position()).observe(this.workspace);
+    new ResizeObserver(() => {
+      this.issues.style.bottom = (this.bar.offsetHeight + 18) + "px";
+    }).observe(this.bar);
+    new ResizeObserver(() => {
+      if (this.fittingPage) requestAnimationFrame(() => {
+        if (this.fittingPage && this.sheets) this.fitPage();
+      });
+    }).observe(this.reader);
   }
   private position() {
     if (this.frame.hidden) return;
@@ -255,7 +288,7 @@ export class PrintPreview {
   }
 
   private setDisplay() {
-    this.display.hidden = this.plan?.slices.length === 1;
+    this.navigation.hidden = this.plan?.slices.length === 1;
     this.display.setAttribute("aria-pressed", String(this.single));
     this.display.title = this.single ? "切换到连续滚动" : "切换到单页查看";
     this.sheets?.setSinglePage(this.single);
@@ -273,6 +306,7 @@ export class PrintPreview {
     this.moveToPage(Math.max(0, Math.min(this.currentPage + delta, this.plan.slices.length - 1)));
   }
   private setZoom(factor: number, x?: number, y?: number) {
+    this.fittingPage = false;
     this.zoom = Math.max(0.25, Math.min(4, factor));
     this.sheets?.setZoom(this.zoom, x, y);
     this.updateBar();
@@ -282,10 +316,13 @@ export class PrintPreview {
   }
   private fitPage() {
     const page = this.reader.querySelector(".sp-sheet")?.getBoundingClientRect();
-    if (!page || !this.sheets) return;
+    if (!page?.height || !this.sheets || this.reader.clientHeight <= 32) return;
     const index = this.currentPage;
+    const target = this.target;
     this.setZoom(Math.min(1, this.zoom * (this.reader.clientHeight - 32) / page.height));
-    this.moveToPage(index);
+    this.fittingPage = true;
+    if (target) this.go(target.line);
+    else this.moveToPage(index);
   }
   private updateBar() {
     if (!this.sheets || !this.plan) return;
@@ -327,6 +364,7 @@ export class PrintPreview {
     this.lastPosition = 0;
     this.measuring = false;
     this.zoom = 1;
+    this.fittingPage = false;
     this.frame.hidden = true;
     this.workspace.classList.remove("win-print-source");
   }
@@ -367,12 +405,17 @@ export class PrintPreview {
   private updateIssues(issues: Issue[]) {
     this.warnings.hidden = !issues.length;
     this.warnings.textContent = "检查 " + issues.length;
+    this.warnings.ariaLabel = "查看 " + issues.length + " 项排版提示";
     const heading = document.createElement("strong");
     heading.textContent = "PDF 排版提示";
     this.issues.replaceChildren(heading);
-    for (const issue of issues) this.issues.append(action("第 " + issue.line + " 行　" + issue.message,
-      "回到原文", () => this.actions.resume(issue.line)));
-    this.issues.style.bottom = (this.bar.offsetHeight + 18) + "px";
+    for (const issue of issues) {
+      const line = document.createElement("span");
+      line.textContent = "第 " + issue.line + " 行";
+      const row = action("", line.textContent + "，" + issue.message, () => this.actions.resume(issue.line));
+      row.append(line, issue.message);
+      this.issues.append(row);
+    }
   }
   ready(plan: LayoutPlan, layout: PDFLayout) {
     if (this.frame.hidden) return;
@@ -392,9 +435,9 @@ export class PrintPreview {
       if (this.plan === plan && extra.length) this.updateIssues([...plan.issues, ...extra].slice(0, 20));
     });
     const article = this.workspace.querySelector<HTMLElement>("#reader > article")!;
-    this.sheets = new Sheets(this.reader, article, layout, plan, this.zoom);
+    this.sheets = printSheets(this.reader, article, layout, plan, this.zoom);
     this.setDisplay();
-    if (this.single && !this.lastPosition) this.fitPage();
+    if (this.fittingPage || (this.single && !this.lastPosition)) this.fitPage();
     this.reader.firstElementChild?.setAttribute("aria-label", "分页预览，双击回到原文");
     if (this.line && this.line > 1) this.go(this.line);
     this.line = undefined;
@@ -423,17 +466,30 @@ export class PrintPreview {
     const title = document.createElement("h2");
     title.textContent = "导出 PDF";
     const help = document.createElement("p");
-    help.textContent = this.layout.sheetWidth + " × " + this.layout.sheetHeight + " mm　共 " + total + " 页";
+    help.textContent = (this.layout.style === "academic" ? "Academic" : "Original") + " · " +
+      this.layout.sheetWidth + " × " + this.layout.sheetHeight + " mm · 共 " + total + " 页";
     const form = document.createElement("form");
     const label = document.createElement("label");
     label.textContent = "页码范围";
     const pages = document.createElement("input");
     pages.placeholder = "留空导出全部，或输入 1-3, 5";
     pages.maxLength = 1000;
-    pages.oninput = () => pages.setCustomValidity("");
+    const summary = document.createElement("p");
+    summary.ariaLive = "polite";
+    summary.id = "win-print-range-summary";
+    pages.setAttribute("aria-describedby", summary.id);
+    const updateRange = () => {
+      const count = requestedPages(pages.value, total).length;
+      pages.setCustomValidity("");
+      pages.setAttribute("aria-invalid", String(!count));
+      summary.textContent = count ? "按预览中的实际页序导出 " + count + " 页。"
+        : "请填写 1 到 " + total + " 之间的页码或范围。";
+    };
+    pages.oninput = updateRange;
+    updateRange();
     const select = (value: string) => {
       pages.value = value;
-      pages.setCustomValidity("");
+      updateRange();
       pages.focus();
       pages.select();
     };
@@ -453,8 +509,12 @@ export class PrintPreview {
     system.textContent = "系统打印…";
     system.title = "按当前页码范围打开 Windows 打印窗口";
     footer.append(action("取消", "取消", () => dialog.close()), save, system);
-    form.append(controls, status, footer);
-    dialog.oncancel = e => { if (this.printing) e.preventDefault(); };
+    form.append(controls, summary, status, footer);
+    dialog.oncancel = e => {
+      if (!this.printing) return;
+      e.preventDefault();
+      status.querySelector<HTMLButtonElement>("button:not(:disabled)")?.click();
+    };
     form.onsubmit = async e => {
       e.preventDefault();
       if (this.printing) return;
@@ -468,6 +528,7 @@ export class PrintPreview {
       status.hidden = false;
       status.textContent = "正在准备 " + range.length + " 页…";
       controls.inert = footer.inert = true;
+      summary.hidden = true;
       try {
         if (await this.print(range, native, status)) dialog.close();
         else status.hidden = true;
@@ -475,13 +536,23 @@ export class PrintPreview {
         status.textContent = native ? String(error) : "无法打开打印窗口，请检查 Windows 打印服务。";
       } finally {
         controls.inert = footer.inert = false;
+        summary.hidden = false;
+        if (dialog.open) pages.focus();
       }
     };
     dialog.onclose = () => {
       if (this.dialog === dialog) this.dialog = undefined;
       dialog.remove();
     };
-    dialog.append(title, help, form);
+    dialog.append(title, help);
+    const omitted = this.workspace.querySelectorAll("#reader .sp-chart-error[data-omitted]");
+    if (omitted.length) {
+      const warning = document.createElement("p");
+      warning.className = "win-print-warning";
+      warning.textContent = "预览中有 " + omitted.length + " 个图表未生成。导出对应页面时会保留占位提示。";
+      dialog.append(warning);
+    }
+    dialog.append(form);
     document.body.append(dialog);
     dialog.showModal();
   }
@@ -512,6 +583,7 @@ export class PrintPreview {
     });
     progress.textContent = status.textContent;
     status.replaceChildren(progress, stop);
+    stop.focus();
     try {
       const pageOf = (y: number) => Math.max(0, preceding(plan.slices, slice => slice.top <= Math.round(y)));
       const chosen = new Map(indices.map((index, rank) => [index, rank + 1]));

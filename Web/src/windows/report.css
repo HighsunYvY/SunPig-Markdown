@@ -48,7 +48,7 @@
 }
 :is(.win-report,.win-print-dialog,.win-pdf-bar) button:disabled {opacity:.44}
 :is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) :focus-visible {
-  outline:2px solid var(--accent);
+  outline:2px solid var(--win-focus);
   outline-offset:1px;
 }
 :is(.win-report,.win-print-dialog,.win-pdf-bar) button.win-report-primary {
@@ -68,13 +68,20 @@
   display:flex;
   flex-direction:column;
   overflow:hidden;
+  border-radius:17px;
+  box-shadow:var(--win-shadow);
+  --win-action:#006dd8;
+  --win-field:var(--surface);
+}
+@media (max-width:930px) {
+  :root:not([data-mode=pdf]) .win-report:not([hidden]) {max-height:calc(100dvh - var(--win-bar) - 60px)}
 }
 .win-report :is(h2,h3,p),.win-print-dialog h2 {margin:0;font:inherit}
 .win-report h2,.win-print-dialog h2 {font-size:15px;font-weight:600}
 .win-report :is(header,footer,.win-report-style,.win-report-row,.win-report-actions,.win-report-check) {
   display:flex;align-items:center;justify-content:space-between;gap:8px;
 }
-.win-report header {padding:12px 14px 6px}
+.win-report header {padding:11px 14px 7px}
 .win-report h2 {flex:1;text-align:center;margin-left:35px}
 .win-report .win-report-close {
   border:none;background:transparent;
@@ -86,8 +93,9 @@
   width:16px;height:16px;vertical-align:middle;
   fill:none;stroke:currentColor;stroke-width:1.65;stroke-linejoin:round;stroke-linecap:round;
 }
-.win-report-style {padding:4px 16px 12px}
-.win-report-style select {width:49%}
+.win-report-style {padding:3px 16px 10px}
+.win-report-style select {width:min(46%,140px)}
+.win-report-style .win-report-size {white-space:nowrap;font-size:12px}
 .win-report-size,.win-report-measure,.win-report input[type=number] {font-variant-numeric:tabular-nums}
 .win-report-size,.win-report .win-report-caption,.win-report .win-report-preset span {color:var(--muted)}
 .win-report-tabs,.win-report-axis {
@@ -97,40 +105,58 @@
   padding:2px;
   background:color-mix(in srgb,var(--ink) 7%,transparent);
 }
-.win-report-tabs {margin:0 16px 12px}
+.win-report-tabs {margin:0 16px 10px}
 .win-report-axis {width:61%}
 .win-report :is(.win-report-tabs,.win-report-axis) button {
   flex:1;background:none;border:none;box-shadow:none;
-  padding:2px 5px;min-height:25px;
+  padding:2px 5px;min-height:26px;
+}
+.win-report :is(.win-report-tabs,.win-report-axis) button[aria-pressed=false]:hover {
+  background:var(--win-hover);
 }
 .win-report :is(.win-report-tabs,.win-report-axis) button[aria-pressed=true] {
   background:var(--win-field);box-shadow:0 1px 4px #0c172530,0 0 0 .5px var(--win-line);
 }
 .win-report-content {
   min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;
-  padding:4px 15px 10px;
+  padding:10px 15px;
+  scroll-padding-block:10px;
+  border-top:1px solid var(--win-line);
   scrollbar-width:thin;
 }
 .win-report-content > * + * {margin-top:10px}
-.win-report-content .win-report-caption {margin:7px 7px 14px}
+.win-report-content .win-report-caption {margin:7px 7px 14px;font-size:12px;line-height:1.6}
 .win-report-content section {
   overflow:hidden;
-  background:color-mix(in srgb,var(--ink) 2%,transparent);
-  border:1px solid color-mix(in srgb,var(--ink) 6%,transparent);
+  background:color-mix(in srgb,var(--surface) 68%,transparent);
+  border:1px solid var(--win-line);
   border-radius:11px;
 }
 .win-report-content h3 {
   font-weight:600;
-  padding:3px 11px;
-  background:color-mix(in srgb,var(--ink) 3%,transparent);
+  padding:5px 11px;
+  background:color-mix(in srgb,var(--ink) 4%,transparent);
 }
 .win-report-group {padding:2px 11px}
-.win-report-group > * {padding-block:3px;min-height:27px}
+.win-report-group > * {padding-block:4px;min-height:30px}
 .win-report-group > * + * {border-top:1px solid color-mix(in srgb,var(--ink) 6%,transparent)}
 .win-report .win-report-group :is(input:not([type=checkbox]),select) {
-  min-height:23px;
+  min-height:26px;
   padding-block:1px;
 }
+.win-report :is(input:not([type=checkbox]),select):hover {border-color:color-mix(in srgb,var(--muted) 46%,transparent)}
+.win-report :is(input:not([type=checkbox]),select):focus {
+  border-color:var(--win-focus);
+  outline:none;
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--win-focus) 16%,transparent);
+}
+.win-report input::placeholder {color:var(--muted)}
+.win-report .win-report-group .win-report-check {
+  margin-inline:-6px;
+  padding-inline:6px;
+  border-radius:7px;
+}
+.win-report .win-report-check:hover, .win-report .win-report-check:focus-within {background:var(--win-hover)}
 .win-report .win-report-row > :is(input,select) {width:61%;max-width:215px}
 .win-report .win-report-check {justify-content:flex-end;flex-direction:row-reverse}
 .win-report .win-report-check input {
@@ -138,12 +164,13 @@
   width:15px;height:15px;
 }
 .win-report-margins {
-  display:grid;grid-template-columns:1fr 1fr;
-  column-gap:22px;row-gap:9px;
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+  column-gap:20px;row-gap:7px;
+  padding-block:8px;
 }
 .win-report-margins .win-report-row {min-width:0}
-.win-report-measure {display:flex;align-items:center;gap:6px;width:61%}
-.win-report input[type=number] {width:100%;padding-right:4px}
+.win-report-measure {display:flex;align-items:center;gap:6px;width:61%;min-width:0;color:var(--muted)}
+.win-report input[type=number] {width:100%;padding-right:4px;color:var(--ink)}
 .win-report-margins .win-report-measure {width:74%}
 .win-report input[type=number]::-webkit-inner-spin-button {opacity:1;margin-left:5px}
 .win-report .win-report-link,.win-report .win-report-preset {
@@ -153,7 +180,8 @@
   display:flex;width:100%;gap:10px;text-align:left;align-items:center;
   overflow-wrap:anywhere;white-space:normal;color:inherit;
 }
-.win-report .win-report-preset span {margin-left:auto}
+.win-report .win-report-preset span {margin-left:auto;flex:none;font-size:12px}
+.win-report .win-report-preset[aria-pressed=true] {background:color-mix(in srgb,var(--win-action) 11%,transparent)}
 .win-report .win-report-preset::before {
   content:"";flex:0 0 14px;height:14px;
   border-radius:50%;border:1px solid var(--muted);
@@ -173,8 +201,28 @@
   border-radius:7px;
   background:var(--win-field);
 }
-.win-report footer {padding:10px 0 13px;margin-inline:15px;border-top:1px solid var(--win-line)}
+.win-report footer {padding:11px 15px 13px;border-top:1px solid var(--win-line)}
 .win-report footer button:first-child {margin-right:auto}
+.win-report :is(button,input,select):focus-visible {outline-offset:1px}
+.win-report .win-report-preset:focus-visible {outline-offset:-2px}
+@media (max-width:620px) {
+  .win-report:not([hidden]) {right:8px;top:calc(var(--win-bar) + 4px);border-radius:14px}
+  .sp-sidebar .win-report:not([hidden]) {width:min(var(--win-report-width),100vw - 216px)}
+  .win-report-content,.win-report footer,.win-report-style {padding-inline:11px}
+  .win-report-tabs {margin-inline:11px}
+}
+@media (max-height:590px) {
+  .win-report header,.win-report footer {padding-block:6px}
+  .win-report-tabs {margin-bottom:6px}
+  .win-report-style {padding-block:0 6px}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .win-report:not([hidden]) {animation:win-report-in .14s ease-out}
+  @keyframes win-report-in {from {opacity:0;translate:4px 0}}
+  .win-report :is(button,select,input,.win-report-check) {
+    transition:background-color .12s ease,border-color .12s ease,box-shadow .12s ease;
+  }
+}
 @media screen and (prefers-color-scheme:dark) {
   :is(.win-report,.win-print-dialog,.win-pdf) {
     color-scheme:dark;
@@ -186,9 +234,16 @@
     --win-shadow:0 12px 34px #0005,inset 0 1px 1px #ffffff1c;
     --win-action:#0d6fdc;
   }
-  .win-report-content section {background:#00000013}
+  .win-report:not([hidden]) {--win-field:#393a3e;--win-action:#0872e0}
+  .win-report-content section {background:#ffffff08}
+  .win-report input::placeholder {color:#b9bac2}
+  .win-report .win-report-preset[aria-pressed=true] {background:#34465f}
   .win-report :is(.win-report-tabs,.win-report-axis) button[aria-pressed=true] {background:#606166}
   .win-report .win-report-delete {color:#ff9992}
+}
+@media (forced-colors:active) {
+  .win-report :is(input:not([type=checkbox]),select):focus,
+  .win-report button[aria-pressed=true] {outline:2px solid Highlight;outline-offset:-2px}
 }
 @media (prefers-reduced-transparency:reduce) {
   :is(.win-report,.win-print-dialog,.win-pdf-bar,.win-pdf-issues) {

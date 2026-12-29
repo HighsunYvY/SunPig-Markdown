@@ -1,10 +1,12 @@
 import { trackEdit } from "./format";
 import { compute } from "./layoutBridge";
 import { isolateHistory } from "@codemirror/commands";
-import { syntaxTree } from "@codemirror/language";
-import type { Text } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import type { EditorState, Text } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
+import { imageNodes } from "./attachments";
+import { previewBlock } from "./render";
 
 type Alignment = "left" | "center" | "right";
 type ImageChange = {width: number | null} | {align: Alignment | null};
@@ -12,6 +14,22 @@ type ImageChange = {width: number | null} | {align: Alignment | null};
 // Both panes edit only the label, leaving any URL, title or explicit key intact.
 type Span = {from: number; to: number};
 type ImageParts = {caption: Span; align: Span; width: Span; reference?: Span & {insert:string}};
+
+export async function previewImages(state: EditorState, image: HTMLImageElement) {
+  const {doc} = state;
+  const block = image.closest<HTMLElement>("[data-line]");
+  const line = Number(block?.dataset.line);
+  if (!block || !Number.isSafeInteger(line) || line < 1 || line > doc.lines) return;
+  const images = [...block.querySelectorAll("img")];
+  const index = images.indexOf(image);
+  if (index < 0) return;
+  // Table rows have a source line but no independent inline token map.
+  const last = block.matches("tr") ? line : (await previewBlock(doc.toString(), line, "inline"))?.last;
+  if (!last || last < line || last > doc.lines) return;
+  const tree = ensureSyntaxTree(state, doc.line(last).to);
+  const nodes = tree && imageNodes(doc, tree, line, last, images.length);
+  if (nodes) return {line, nodes, index};
+}
 
 export async function imageParts(doc: Text, image: SyntaxNode, visible?: string) {
   const close = image.getChildren("LinkMark")[1];

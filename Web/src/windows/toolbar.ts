@@ -22,7 +22,8 @@ function items(s: Status): Record<string, Menu> {
       ["save","保存","save","Ctrl+S"], ["saveAs","另存为…","save","Ctrl+Shift+S"],
       ["auto","自动保存已命名文稿","", "", s.auto], null,
       ["@edit","编辑与格式","format"], ["@view","显示","sidebar"], ["@export","导出","export"], null,
-      ["codex","Codex 集成…","source"], ["about","关于 SunPig Markdown","note"], ["close","关闭窗口","close","Ctrl+W"]
+      ["codex","Codex 集成…","source"], ["updates","检查更新…","refresh"],
+      ["about","关于 SunPig Markdown","note"], ["close","关闭窗口","close","Ctrl+W"]
     ],
     edit: [
       ["undo","撤销","undo","Ctrl+Z"],["redo","重做","redo","Ctrl+Y"],null,
@@ -68,7 +69,7 @@ function items(s: Status): Record<string, Menu> {
     placement: [["layout.figure.auto","自动"],["layout.figure.here","原位"],["layout.figure.top","页顶"],["layout.figure.bottom","页底"]],
     charts: [["@data","引用数据文件…","folder"],["chartFreeze","将所选图表的数据嵌入正文","chart"],null,...chartRows("chart.")],
     data: chartRows("data."),
-    export: [["pdf","导出 PDF…","pdf","Ctrl+Shift+E"],["html","导出离线网页…","source"],
+    export: [["pdf","导出 PDF…","pdf","Ctrl+P"],["html","导出离线网页…","source"],
       ["project","导出文稿包…","folder"],null,["@style","排版样式","format"],["settings","排版与导出…","settings"]]
   };
 }
@@ -81,7 +82,6 @@ type Actions = {
 };
 
 export class Toolbar {
-  private bar = document.getElementById("win-titlebar")!;
   private menu = document.createElement("div");
   private anchor?: HTMLButtonElement;
   private point?: {left:number; bottom:number; target:HTMLElement};
@@ -89,11 +89,10 @@ export class Toolbar {
   private status!: Status;
   private buttons = new Map<string, HTMLButtonElement>();
   private title = document.createElement("span");
-  private drag = document.createElement("div");
   private style = document.createElement("div");
-  private controls = document.createElement("div");
 
   constructor(private actions: Actions) {
+    const bar = document.getElementById("win-titlebar")!;
     const button = (id: string, title: string, icon = "") => {
       const el = document.createElement("button");
       el.type = "button";
@@ -106,8 +105,9 @@ export class Toolbar {
       }
       el.onmousedown = e => e.preventDefault();
       el.onclick = () => {
-        if (this.anchor === el) { this.dismiss(); return; }
+        const wasOpen = this.anchor === el;
         this.dismiss();
+        if (wasOpen) return;
         if (id.startsWith("@")) {
           this.anchor = el;
           el.ariaExpanded = "true";
@@ -125,20 +125,36 @@ export class Toolbar {
     const name = button("@file","文稿菜单");
     name.className = "win-doc-name";
     name.append(this.title, symbol("down"));
-    this.drag.className = "win-drag";
-    this.bar.onmousedown = e => {
+    const drag = document.createElement("div");
+    drag.className = "win-drag";
+    bar.onmousedown = e => {
       if ((e.target as Element).closest("button")) return;
       if (e.button === 0) void (e.detail === 2 ? frame.toggleMaximize() : frame.startDragging());
     };
     const navigation = group(button("sidebar","导航侧栏","sidebar"),button("outline","章节索引","outline"),button("back","返回上一处","back"));
     this.style.className = "win-style";
-    this.style.append(group(button("@style","排版样式")),group(button("continuous","连续预览"),button("facing","分页预览")));
+    const segment = (id: string, label: string, title: string) => {
+      const el = button(id, title);
+      el.textContent = label;
+      return el;
+    };
+    const styles = group(segment("original","Original","Original · 保留原文样式"),
+      segment("academic","Academic","Academic · 学术排版和自动编号"));
+    const flow = group(segment("continuous","连续","连续预览"),segment("facing","分页","分页预览"));
+    for (const [el, title] of [[styles,"排版样式"],[flow,"预览方式"]] as const) {
+      el.setAttribute("role","group");
+      el.ariaLabel = title;
+    }
+    this.style.append(styles,group(button("@style","排版样式")),flow);
+    const more = button("@export","更多导出选项","down");
     const tools = group(button("paper","切换纸张宽度","paper"),button("layout","三栏工作区","workspace"),
-      button("@theme","外观","theme"),button("settings","排版与导出","settings"),button("@export","导出","export"));
-    this.controls.className = "win-controls";
-    this.controls.append(button("minimize","最小化","minimize"),button("maximize","最大化","maximize"),button("close","关闭","close"));
-    this.bar.append(name,this.drag,navigation,group(button("@insert","插入","insert")),
-      group(button("@mode","切换模式")),this.style,tools,this.controls);
+      button("@theme","外观","theme"),button("settings","排版与导出","settings"),
+      button("pdf","导出 PDF… (Ctrl+P)","export"),more);
+    const controls = document.createElement("div");
+    controls.className = "win-controls";
+    controls.append(button("minimize","最小化","minus"),button("maximize","最大化","maximize"),button("close","关闭","close"));
+    const editing = group(button("@insert","插入","insert"),button("@mode","切换模式"));
+    bar.append(name,drag,navigation,editing,this.style,tools,controls);
     this.menu.className = "win-menu";
     this.menu.hidden = true;
     this.menu.setAttribute("role", "menu");
@@ -168,19 +184,26 @@ export class Toolbar {
     const hide = (id: string, hidden: boolean) => get(id).hidden = hidden;
     const pdf = s.mode === "pdf", split = s.mode === "split";
     this.status = s;
-    this.title.textContent = s.name.replace(/\.(md|markdown|mdown)$/i,"") || s.name;
+    this.title.textContent = s.name;
     get("@file").title = s.name + (s.dirty ? " · 尚未保存" : "");
     get("@file").classList.toggle("is-dirty",s.dirty);
     active("sidebar",s.sidebar);
     hide("back", pdf);
     get("back").disabled = !s.back;
     hide("@insert",pdf || s.mode === "read");
-    get("@mode").replaceChildren(symbol(split && s.sidebar ? "workspace" : s.mode),symbol("down"));
-    get("@mode").title = modeTitles[s.mode] + " · 切换模式";
+    const mode = split && s.sidebar ? "workspace" : s.mode;
+    const modeButton = get("@mode");
+    modeButton.replaceChildren(symbol(mode),symbol("down"));
+    modeButton.title = modeButton.ariaLabel = (mode === "workspace" ? "三栏工作区" : modeTitles[mode]) + " · 切换模式";
     this.style.hidden = !pdf && !split;
-    get("@style").replaceChildren(s.style === "original" ? "Original" : "Academic",symbol("down"));
-    get("continuous").textContent = "连续";
-    get("facing").textContent = "分页";
+    const styleName = s.style === "original" ? "Original" : "Academic";
+    const compactStyle = get("@style");
+    if (compactStyle.textContent !== styleName) {
+      compactStyle.replaceChildren(styleName,symbol("down"));
+      compactStyle.ariaLabel = styleName + " · 切换排版样式";
+    }
+    active("original",s.style === "original");
+    active("academic",s.style === "academic");
     active("continuous",!s.facing);
     active("facing",s.facing);
     hide("paper",pdf || split);
@@ -191,8 +214,8 @@ export class Toolbar {
     active("settings",s.settings);
   }
 
-  dismiss() {
-    if (this.menu.hidden) return false;
+  private dismiss() {
+    if (this.menu.hidden) return;
     if (this.anchor) this.anchor.ariaExpanded = "false";
     const restoreFocus = this.menu.contains(document.activeElement);
     this.menu.hidden = true;
@@ -200,7 +223,6 @@ export class Toolbar {
     this.anchor = undefined;
     this.point = undefined;
     this.trail = [];
-    return true;
   }
 
   context(event: MouseEvent, target: HTMLElement) {
@@ -253,17 +275,20 @@ export class Toolbar {
 
   private display(rows: Menu) {
     const page = this.trail.at(-1)!;
+    const readOnly = this.status.mode === "pdf" || this.status.mode === "read";
+    const hadFocus = this.menu.contains(document.activeElement);
     this.menu.replaceChildren();
     this.menu.ariaLabel = page.title;
     if (this.trail.length > 1) rows = [["@back",page.title,"back"],null,...rows];
     for (const row of rows) {
       if (!row) { this.menu.append(document.createElement("hr")); continue; }
       const [id,label,icon,key,checked,tooltip] = row;
+      const submenu = id.startsWith("@") && id !== "@back";
       const button = document.createElement("button");
       button.type = "button";
       button.setAttribute("role",checked === undefined ? "menuitem" : "menuitemcheckbox");
+      if (submenu) button.setAttribute("aria-haspopup", "menu");
       if (checked !== undefined) button.ariaChecked = String(checked);
-      const readOnly = this.status.mode === "pdf" || this.status.mode === "read";
       button.disabled = !id ||
         (readOnly && ["undo","redo","cut","paste","@format","@insert"].includes(id)) ||
         (this.status.mode === "pdf" && id === "selectAll") ||
@@ -277,10 +302,10 @@ export class Toolbar {
         hint.textContent = key;
         button.append(hint);
       }
-      if (checked || (id.startsWith("@") && id !== "@back")) button.append(symbol(checked ? "check" : "next"));
+      if (checked || submenu) button.append(symbol(checked ? "check" : "next"));
       button.onclick = () => {
         if (id === "@back") this.previous();
-        else if (id.startsWith("@")) this.show(id.slice(1),label);
+        else if (submenu) this.show(id.slice(1),label);
         else { this.dismiss(); this.actions.run(id); }
       };
       this.menu.append(button);
@@ -290,6 +315,12 @@ export class Toolbar {
     const rect = this.point ?? this.anchor!.getBoundingClientRect();
     this.menu.style.left = Math.max(8, Math.min(rect.left, innerWidth - this.menu.offsetWidth - 8)) + "px";
     this.menu.style.top = Math.max(8, Math.min(rect.bottom + 3, innerHeight - this.menu.offsetHeight - 8)) + "px";
+    // Keep keyboard navigation inside the replacement menu, including when
+    // a recent-files or drafts request finishes. Mouse use keeps editor focus.
+    if (hadFocus) {
+      const enabled = this.menu.querySelectorAll<HTMLButtonElement>("button:enabled");
+      (this.trail.length > 1 ? enabled[1] ?? enabled[0] : enabled[0])?.focus();
+    }
   }
 
   key(event: KeyboardEvent) {
@@ -304,7 +335,11 @@ export class Toolbar {
         rows[index < 0 ? (reverse ? rows.length - 1 : 0) : (index + (reverse ? -1 : 1) + rows.length) % rows.length]?.focus();
         break;
       }
-      case "ArrowRight": case "Enter": case " ": (rows[index] || rows[0])?.click(); break;
+      case "ArrowRight":
+        if (index < 0) rows[0]?.focus();
+        else if (rows[index].getAttribute("aria-haspopup") === "menu") rows[index].click();
+        break;
+      case "Enter": case " ": (rows[index] || rows[0])?.click(); break;
       default: this.dismiss(); return false;
     }
     return true;

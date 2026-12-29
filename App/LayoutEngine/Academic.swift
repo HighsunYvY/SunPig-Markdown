@@ -97,7 +97,9 @@ struct Academic: Decodable {
         let excluded = Set(result.front)
         let headings = blocks.indices.filter { $0 != result.title && !excluded.contains($0) && blocks[$0].rank != nil }
         let base = headings.compactMap { blocks[$0].rank }.min() ?? 6
-        let explicit = headings.contains { blocks[$0].text.matches(#"^(?:\d+(?:[.．、\s]|$)|第.+?[节章篇]|[一二三四五六七八九十]+、)"#) }
+        let explicit = headings.contains {
+            blocks[$0].text.matches(#"^(?:\d+(?:[.．、\s]|$)|第\s*(?:\d+(?:[.．]\d+)*|[零〇一二三四五六七八九十百千万两]+)\s*[节章篇]|[一二三四五六七八九十]+、)"#)
+        }
         var counters = [Int]()
         for i in headings {
             let rank = blocks[i].rank!, level = min(rank-base, counters.count)

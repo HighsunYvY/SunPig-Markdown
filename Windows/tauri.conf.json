@@ -26,18 +26,32 @@
       }]
     }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJCQzlGQjU3NkMwRDM5MTEKUldRUk9RMXNWL3ZKdTlDemJXTFI1VlNGVGlsbWUzdUJQdEhnRW1rSlVvTDMweG1KbUlBa0R0OFoK",
+      "endpoints": ["https://github.com/HighsunYvY/SunPig-Markdown/releases/latest/download/latest.json"],
+      "requireSignedVersion": true,
+      "windows": { "installMode": "passive" }
+    }
+  },
   "bundle": {
-    "active": true, "targets": ["nsis"],
+    "active": true, "targets": ["nsis"], "useLocalToolsDir": true,
     "resources": {
       "gen/SunPigCodex/": "SunPigCodex/",
       "gen/layout/SunPigLayout.exe": "layout/SunPigLayout.exe",
       "gen/layout/*.dll": "layout/",
+      "gen/LICENSE": "LICENSE",
       "gen/ThirdPartyNotices.txt": "ThirdPartyNotices.txt"
     },
     "icon": ["icons/icon.ico", "icons/icon.png"],
-    "fileAssociations": [{
-      "ext": ["md", "markdown", "mdown"], "name": "Markdown", "role": "Editor"
-    }],
-    "windows": { "nsis": { "installMode": "currentUser", "languages": ["SimpChinese","English"] } }
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "installerHooks": "installer-hooks.nsh"
+      }
+    }
   }
 }

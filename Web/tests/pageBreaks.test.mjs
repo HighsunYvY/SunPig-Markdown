@@ -1,16 +1,37 @@
 import test from "node:test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, globSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { compute, resetLayout } from "../src/layoutBridge.ts";
+import { compute, frontMatterPrefix, resetLayout } from "../src/layoutBridge.ts";
 import assert from "node:assert/strict";
 import { ChangeSet, Text } from "@codemirror/state";
 import { parser } from "@lezer/markdown";
+import MarkdownIt from "markdown-it";
+import { imageDestinations, imageNodes, isImageFile } from "../src/attachments.ts";
 import { ChartSources } from "../src/charts/bridge.ts";
 import { filterSheet, parseOptions, readSheet } from "../src/charts/data.ts";
 import { size } from "../src/pageBreaks.ts";
+import { requestedPages } from "../src/windows/printRange.ts";
+
+test("Windows print ranges keep physical order and support Chinese input", () => {
+  assert.deepEqual(requestedPages("  ", 3), [0, 1, 2]);
+  assert.deepEqual(requestedPages("５，１－３、2至3, 8", 8), [0, 1, 2, 4, 7]);
+  for (const spec of ["0", "4-1", "1,9", "1.2", "2,", "5-"]) {
+    assert.deepEqual(requestedPages(spec, 8), []);
+  }
+});
+
+test("front matter requests omit the body and preserve exact closing offsets", () => {
+  for (const end of ["---", "... \t"]) {
+    const yaml = "---\ntitle: 中文📚\nnote: |\n  ---\n" + end;
+    assert.equal(frontMatterPrefix(yaml + "\n\n正文".repeat(2000)), yaml);
+    assert.equal(frontMatterPrefix(yaml), yaml);
+  }
+  assert.equal(frontMatterPrefix("---\n题名\n--- 附注\n"), undefined);
+  assert.equal(frontMatterPrefix("正文\n---\n"), undefined);
+});
 
 // Independent reference solver for differential tests. Never loaded by the app.
 // Printed folios are independent of physical indices used for range export,
@@ -289,9 +310,41 @@ function layoutResult(pieces,{starts,score}) {
   return {slices,cost:score};
 }
 
+// On Windows the Swift driver can compile stdin without a temporary source file.
+// Prefer the same project-local toolchain as Windows/build.ps1 when available.
+function windowsReference(t, script, input) {
+  const runtime = fileURLToPath(new URL("../../build/toolchain/swift/", import.meta.url));
+  const swift = join(runtime, "LocalApp/Programs/Swift");
+  const toolchains = join(swift, "Toolchains");
+  const env = {...process.env};
+  let compiler = "swiftc.exe";
+  for (const name of globSync("*", {cwd: toolchains})) {
+    const bin = join(toolchains, name, "usr/bin");
+    const sdk = join(swift, "Platforms", name.split("+")[0], "Windows.platform/Developer/SDKs/Windows.sdk");
+    if (!existsSync(join(bin, compiler)) || !existsSync(sdk)) continue;
+    compiler = join(bin, compiler);
+    env.SDKROOT = sdk;
+    const pathKey = "Path" in env ? "Path" : "PATH";
+    env[pathKey] = [bin, runtime, env[pathKey]].join(";");
+    break;
+  }
+  const dir = mkdtempSync(join(tmpdir(), "sunpig-reference-"));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const exe = join(dir, "reference.exe");
+  try {
+    execFileSync(compiler, ["-D", "SUNPIG_REFERENCE_TESTS", "-module-name", "SunPigReference", "-", "-o", exe],
+      {input: script, env, windowsHide: true});
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    t.skip("Swift compiler unavailable on Windows");
+    return;
+  }
+  return execFileSync(exe, [], {input, env, encoding: "utf8", windowsHide: true});
+}
+
 // Run the reference revisions in one Swift process so the
 // native solver must also handle edits that reuse the previous layout.
-test("Swift and WebKit agree on page starts, repeated headers and score", {skip: process.platform !== "darwin"}, () => {
+test("Swift and WebKit agree on page starts, repeated headers and score", {skip: !["darwin","win32"].includes(process.platform)}, t => {
   const requests = [...revisions()];
   const tail = [[0,69],[70,83],[85,107]].map(([top,bottom],i) => ({top,bottom,line:i+1,penalty:0}));
   const group = tail.map(p => ({...p}));
@@ -313,7 +366,11 @@ while let message = readLine() {
       catch PageSolver.Failure.invalid { print("invalid") }
 }
 `;
-  const output = execFileSync("swift", ["-D", "SUNPIG_REFERENCE_TESTS", "-e", script], {input: input.join("\n"), encoding: "utf8"}).trim().split("\n");
+  const lines = input.join("\n");
+  const result = process.platform === "win32" ? windowsReference(t, script, lines)
+    : execFileSync("swift", ["-D", "SUNPIG_REFERENCE_TESTS", "-e", script], {input: lines, encoding: "utf8"});
+  if (result === undefined) return;
+  const output = result.trim().split(/\r?\n/);
   assert.deepEqual(output.splice(requests.length), ["noRoom", "invalid"]);
   for (const [index, {pieces,height,academic}] of requests.entries()) {
     const cache = {};
@@ -432,7 +489,10 @@ test("an academic conclusion can borrow a subsection without changing the origin
   assert.deepEqual(pageBreaks(pieces, 100, cache, .48).map(p => p.line), [1,2]);
 });
 
-test("editing a caption or width preserves the image lookup key", {skip:process.platform!=="darwin"}, () => {
+let workerPath = process.env.SUNPIG_LAYOUT_WORKER;
+const skipWorker = process.platform !== "darwin" && !workerPath;
+
+test("editing a caption or width preserves the image lookup key", {skip:skipWorker}, () => {
   for (const [source, suffix] of [
     ["![图 1][]", "[图 1]"], ["![图 1]", "[图 1]"],
     ["![图 1|right|320][pic]", "[pic]"], ['![图 1|right|320](a.png "A")', '(a.png "A")']
@@ -459,14 +519,14 @@ test("an indented fence preserves both new code indentation and unmodified lines
   assert.equal(parse(markdown).body, edited);
 });
 
-let workerPath, workerFolder;
+let workerFolder;
 test.after(()=>{if(workerFolder)rmSync(workerFolder,{recursive:true,force:true});});
 function nativeWorker(){
   if (workerPath) return workerPath;
   workerFolder=mkdtempSync(join(tmpdir(),"sunpig-layout-"));
   const root=fileURLToPath(new URL("../../",import.meta.url));
   const engine=join(root,"App/LayoutEngine");
-  const worker=join(workerFolder,"layout");
+  const worker=join(workerFolder,process.platform==="win32" ? "layout.exe" : "layout");
   execFileSync("swiftc",["-swift-version","5",...readdirSync(engine).filter(f=>f.endsWith(".swift")).map(f=>join(engine,f)),
     join(root,"Windows/solver/main.swift"),"-o",worker]);
   return workerPath=worker;
@@ -476,7 +536,7 @@ function native(requests){
   return output.trim().split("\n").map(s=>JSON.parse(s)).map(r=>r.result?JSON.parse(r.result):r.error);
 }
 
-test("Swift maps source and page order, including floats, continuations and generated sheets", {skip:process.platform!=="darwin"}, ()=>{
+test("Swift maps source and page order, including floats, continuations and generated sheets", {skip:skipWorker}, ()=>{
   const sheets = Array.from({length: 8}, (_, i) => ({top: i*100, bottom: i*100+90, line:i+1}));
   academicFolios(sheets, [{kind:"cover",bottom:90},{kind:"abstract",bottom:190},{kind:"contents",bottom:590}]);
   const [plan,bottom,front,reading]=native([
@@ -500,7 +560,7 @@ test("Swift maps source and page order, including floats, continuations and gene
   assert.deepEqual(reading,[{line:1,top:0},{line:8,top:100},{line:10,top:144}]);
 });
 
-test("Swift resolves protected Markdown fields and makes exact UTF-16 patches", {skip:process.platform!=="darwin"}, ()=>{
+test("Swift resolves protected Markdown fields and makes exact UTF-16 patches", {skip:skipWorker}, ()=>{
   const field=(raw,content,extra={})=>"field:"+JSON.stringify({kind:"text",start:3,raw,content,...extra});
   const [heading,task,abstract,math,inline,invalid,code,duplicate,row]=native([
     field("## 章节 {#sec:一}","章节 {#sec:一}",{heading:true}),
@@ -534,7 +594,7 @@ test("Swift resolves protected Markdown fields and makes exact UTF-16 patches", 
   assert.equal(ChangeSet.of(caption.changes,6).apply(Text.of(["![图][]"])).toString(),"![新图][图]");
 });
 
-test("Swift keeps distinct identical nodes after composed replacements and shifts", {skip:process.platform!=="darwin"}, ()=>{
+test("Swift keeps distinct identical nodes after composed replacements and shifts", {skip:skipWorker}, ()=>{
   const block=(position,line,id=0)=>({position,line,id,anchors:[line,line+1]});
   const previous=[block(0,1),block(3,3),block(6,5),block(9,7,2),block(12,9)];
   const [matches]=native(["reconcile:"+JSON.stringify({previous,changes:[[0,0,3],[3,4,8]],
@@ -542,7 +602,7 @@ test("Swift keeps distinct identical nodes after composed replacements and shift
   assert.deepEqual(matches,[null,{index:0,shift:2},null,{index:2,shift:2},null,null]);
 });
 
-test("Swift reuses only sheets with matching content, relative geometry and style", {skip:process.platform!=="darwin"}, ()=>{
+test("Swift reuses only sheets with matching content, relative geometry and style", {skip:skipWorker}, ()=>{
   const sheet=(index,top,id=1)=>({index,top,bottom:top+50,line:7,boxes:[{top:top+3,bottom:top+30,left:2,width:50,id}]});
   const previous={style:1,sheets:[sheet(0,0),sheet(1,100),sheet(2,200),sheet(3,300,null)]};
   const next={style:1,sheets:[sheet(0,0,2),sheet(1,115),sheet(2,218),sheet(3,318,null)]};
@@ -550,7 +610,7 @@ test("Swift reuses only sheets with matching content, relative geometry and styl
   assert.deepEqual(native([next,{...next,style:2}].map(change=>"sheets:"+JSON.stringify({previous,next:change}))),[[1],[]]);
 });
 
-test("desktop layout protocol handles page constraints, math, figures, statistics and academic numbering", {skip:process.platform!=="darwin"}, ()=>{
+test("desktop layout protocol handles page constraints, math, figures, statistics and academic numbering", {skip:skipWorker}, ()=>{
   const requests=[];
   function send(key,payload) {requests.push(key+":"+JSON.stringify(payload));}
   const block=(top,bottom,props={})=>({band:{top,bottom},kind:"p",line:top+1,manual:false,keepNext:false,
@@ -635,14 +695,79 @@ test("document analysis preserves UTF-16 positions, fold ends, captions and grou
   assert.deepEqual(completion,{kind:"image",folder:"示例/",count:3});
 });
 
+test("academic numbering distinguishes Chinese ordinal headings from ordinary prose",()=>{
+  const request = heading => "academic:"+JSON.stringify({
+    blocks:[heading,"后续研究"].map(text=>({tag:"h2",text,emph:false,isBreak:false})),
+    title:"",author:"",date:"",sample:"",cover:false,depth:3,chapter:0,manual:[],numbered:[]
+  });
+  const [ordinary,...manual] = native(["第三方数据的处理细节","第十一章 概述","第 2.1 节 设计","第三篇"].map(request));
+  assert.deepEqual(ordinary.sections.map(s=>s.number),["1","2"]);
+  for (const plan of manual) assert.ok(plan.sections.every(s=>s.number==null));
+});
+
+function previewParagraph(source) {
+  const doc = Text.of(source.split("\n"));
+  const inline = new MarkdownIt().parse(source,{}).find(t=>t.type==="inline" && t.children.some(c=>c.type==="image"));
+  const [first,last] = inline.map;
+  const count = inline.children.filter(c=>c.type==="image").length;
+  const nodes = imageNodes(doc,parser.parse(source),first+1,last,count);
+  return {doc,nodes};
+}
+
+test("paste and drop recognize extensionless images and preserve non-image attachments", () => {
+  assert.equal(isImageFile({type:"image/png", name:"截图"}), true);
+  assert.equal(isImageFile({type:"", name:"照片.JPEG"}), true);
+  assert.equal(isImageFile({type:"application/pdf", name:"图.png.pdf"}), false);
+});
+
+test("preview image nodes span the parsed paragraph and exclude inline code",()=>{
+  const {doc,nodes} = previewParagraph("前言 😀\n\n![甲](a.png)\n![乙|300](b.png)\n\n![丙](c.png)");
+  assert.deepEqual(nodes.map(n=>doc.sliceString(n.from,n.to)),["![甲](a.png)","![乙|300](b.png)"]);
+  const ref = previewParagraph("![图][ref] 和 `![示例](old.png)`\n\n[ref]: old.png");
+  assert.deepEqual(imageDestinations(ref.doc,ref.nodes),[null]);
+});
+
+test("each image in a multiline preview has its own UTF-16 width position",()=>{
+  const {doc,nodes} = previewParagraph("前言 😀\n\n![甲](a.png)\n![乙|300](b.png)\n\n![丙](c.png)");
+  const ranges = native(nodes.map(image=>{
+    const close=image.getChildren("LinkMark")[1];
+    return "imageMapping:"+JSON.stringify({start:image.from,
+      alt:doc.sliceString(image.from+2,close.from),tail:doc.sliceString(close.to,close.to+1)});
+  }));
+  const edits=ranges.map(({width},i)=>({...width,insert:"|"+(180+i)}));
+  assert.equal(ChangeSet.of(edits,doc.length).apply(doc).toString(),
+    "前言 😀\n\n![甲|180](a.png)\n![乙|181](b.png)\n\n![丙](c.png)");
+});
+
+function replacement(source, url, index=0) {
+  const {doc,nodes} = previewParagraph(source);
+  return "replacement:"+JSON.stringify({url:"sunpig-asset://local/"+encodeURIComponent(url),
+    index,destinations:imageDestinations(doc,nodes)});
+}
+
+test("relinking ignores code examples and preserves literal URL delimiters and titles",()=>{
+  const example = "`![示例](old.png)`";
+  const direct = '😀 '+example+'\n![图](<图😀 1.png> "说明")';
+  const [ref,other,target,stale] = native([
+    replacement("![图][ref] 和 "+example+"\n\n[ref]: old.png","old.png"),
+    replacement("![图][ref] ![另一张](old.png)\n\n[ref]: old.png","old.png"),
+    replacement(direct,"图😀 1.png"),
+    replacement("![图](new.png)","old.png")
+  ]);
+  assert.match(ref,/引用式/);
+  assert.match(other,/引用式/);
+  assert.match(stale,/路径已变化/);
+  assert.deepEqual(target,{start:direct.indexOf("图😀 1.png"),length:"图😀 1.png".length});
+});
+
 test("native rewrite guards preserve delimiters, escaped pipes and URL identity",()=>{
   const code="~~~swift\nold\n~~~", grid="| A | B |\n| :-- | --: |\n| a\\|b | 值 |";
   const [table,block,formula,match,duplicate,assets] = native([
     "grid:"+JSON.stringify({action:"open",source:grid,prefix:""}),
     "block:"+JSON.stringify({source:code,kind:"FencedCode",prefix:"",body:"~~~\nnew"}),
     "block:"+JSON.stringify({source:"$x$",kind:"InlineMath",prefix:"",adjacent:true,body:"x+1"}),
-    "replacement:"+JSON.stringify({url:"sunpig-asset://local/img%2Fa.png",paragraph:"😀 ![A](img/a.png)"}),
-    "replacement:"+JSON.stringify({url:"sunpig-asset://local/a.png",paragraph:"![A](a.png) ![B](a.png)"}),
+    replacement("😀 ![A](img/a.png)","img/a.png"),
+    replacement("![A](a.png) ![B](a.png)","a.png",1),
     "manifest:"+JSON.stringify({images:["sunpig-asset://local/img%2Fa.png","sunpig-asset://local/.%2Fimg%2Fa.png"],
       links:["local.md#title","https://example.org"],charts:[],problems:[],offline:true})
   ]);

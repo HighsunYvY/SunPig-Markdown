@@ -1,10 +1,10 @@
 import { clipboard, connect, editor, frame, insertImages, invoke, view, type Mode, type Theme } from "./bridge";
-import type { Attachment } from "../attachments";
-import logo from "../../../Windows/icons/icon.png?url";
+import { isImageFile, type Attachment } from "../attachments";
 import { Documents } from "./documents";
 import { Panes } from "./panes";
 import type { Report } from "./report";
 import { Toolbar } from "./toolbar";
+import { Updates } from "./updates";
 
 const toast = document.getElementById("win-toast")!;
 const importNotice = document.getElementById("win-import")!;
@@ -27,26 +27,6 @@ function noticeAction(title: string, action: () => void) {
   toast.append(button);
 }
 
-function about() {
-  if (document.querySelector("dialog:modal")) return;
-  const dialog = document.createElement("dialog");
-  dialog.className = "win-confirm win-about";
-  dialog.ariaLabel = "关于 SunPig Markdown";
-  const icon = document.createElement("img"), title = document.createElement("h2");
-  icon.src = logo;
-  icon.alt = "";
-  title.textContent = "SunPig Markdown";
-  const tag = document.createElement("p"), done = document.createElement("button");
-  tag.textContent = "Windows · " + import.meta.env.SUNPIG_RELEASE_CODE;
-  done.textContent = "好";
-  done.className = "sp-action primary";
-  done.onclick = () => dialog.close();
-  dialog.onclose = () => dialog.remove();
-  dialog.append(icon, title, tag, done);
-  document.body.append(dialog);
-  dialog.showModal();
-}
-
 let mode: Mode = "live", beforePDF: Mode = "live";
 let paper = localStorage.getItem("win.paper") !== "false";
 const preference = localStorage.getItem("win.appearance");
@@ -65,7 +45,7 @@ const bar = new Toolbar({
 const panes = new Panes({
   chooseFolder: () => invoke("open_project"),
   listFolder: folder => invoke("list_project", {folder: folder || null}),
-  openFile: path => docs.open("project", path),
+  openFile: (path, separate) => docs.open("project", path, separate),
   jump, zoom: (factor, at) => editor().zoomPreview(factor, at),
   changed: update, error: message
 });
@@ -77,28 +57,32 @@ function makeReport(Inspector: typeof Report) {
     exit: () => switchMode(beforePDF),
     refreshCharts: () => void perform("refresh").catch(failure),
     resume: to => { switchMode(beforePDF); jump(to, false); },
-    edit: editLine, error: message
+    edit: editLine, error: message, checkUpdates: () => updates.open(),
+    about: () => updates.about()
   });
 }
+function canSwitch(owner?: HTMLDialogElement) {
+  return !importing && !block && !composing && !exporting()
+    && [...document.querySelectorAll("dialog:modal")].every(dialog => dialog === owner);
+}
 const docs = new Documents({
-  title: update, message,
-  canSwitch: () => !importing && !block && !composing && !exporting() && !document.querySelector("dialog:modal"),
+  title: update, message, canSwitch,
   draftSettings: () => report.draftSettings(),
   loaded(doc, project) {
     history.length = 0;
     line = 1;
-    if (mode === "pdf") report.leave();
     mode = project && (mode === "split" || mode === "source") ? mode : "live";
     beforePDF = mode;
     auxiliary = previewEditing = false;
     panes.setMode(mode);
-    panes.setDocument(doc.path);
+    panes.setDocument(doc.path, doc.projectRoot);
     report.openDocument(doc.path, doc.settings, project ? report.facing : undefined);
     editor().switchMode(mode,paper,report.layout(),panes.zoom);
     editor().load(doc.text);
   },
   renamed(path) { panes.setPath(path); report.renameDocument(path); }
 });
+const updates = new Updates(docs, canSwitch, message);
 function update() {
   bar.update({
     name: docs.name, dirty: docs.dirty, auto: docs.auto, paper, mode, theme,
@@ -223,7 +207,8 @@ async function perform(id: string) {
       window.dispatchEvent(new Event("winOptionsChanged"));
       return;
     case "close": return docs.close();
-    case "about": return about();
+    case "updates": return updates.open();
+    case "about": return updates.about();
     case "codex": return (await import("./integration")).showIntegration();
     case "fullscreen": return frame.setFullscreen(!await frame.isFullscreen());
     case "sidebar": return panes.sidebar();
@@ -322,7 +307,11 @@ function keyboard(e: KeyboardEvent) {
     if (!e.repeat) void perform(key === "f11" ? "fullscreen" : "refresh").catch(failure);
     return;
   }
-  if (exporting()) return consume();
+  if (exporting()) {
+    // Keep the export dialog's Cancel and Return buttons keyboard-accessible.
+    if (!e.ctrlKey && !e.altKey && ["tab","enter"," ","escape"].includes(key)) return;
+    return consume();
+  }
   if (document.querySelector("dialog:modal") || block) return;
   if (bar.key(e)) return consume();
   if (key === "escape") {
@@ -351,7 +340,7 @@ async function start() {
   const syncOptions = () => { docs.syncOptions(); update(); };
   window.addEventListener("winOptionsChanged", syncOptions);
   window.addEventListener("storage", event => {
-    if (event.key === "win.autosave" || event.key === "win.rememberExport")
+    if (event.key === "win.autosave" || event.key === "win.rememberExport" || event.key === "win.autoUpdate")
       window.dispatchEvent(new Event("winOptionsChanged"));
     if (event.key === "win.appearance") {
       const next = event.newValue;
@@ -370,7 +359,7 @@ async function start() {
     const files = Array.from(event.dataTransfer?.files ?? []);
     if (!files.length || !(event.target as Element).closest("#editor .cm-scroller")) return;
     // Image-only drops use the shared editor's queued image importer.
-    if (files.every(f => /\.(?:png|jpe?g|gif|webp|heic|avif|tiff?)$/i.test(f.name))) return;
+    if (files.every(isImageFile)) return;
     event.preventDefault();
     event.stopPropagation();
     if (!docs.busy && mode !== "read" && mode !== "pdf")
@@ -386,6 +375,7 @@ async function start() {
     void perform("close").catch(failure);
   });
   await docs.start();
+  updates.start();
 }
 
 void start().catch(error => {

@@ -9,7 +9,7 @@ type Tab = "files" | "outline";
 type Actions = {
   chooseFolder(): Promise<string | null>;
   listFolder(path: string): Promise<Entry[]>;
-  openFile(path: string): Promise<unknown>;
+  openFile(path: string, separate: boolean): Promise<unknown>;
   jump(line: number): void;
   zoom(factor: number, point: number[]): void;
   changed(): void;
@@ -193,7 +193,13 @@ class FileTree {
       } else {
         row.append(symbol("doc"));
         if (key === file) row.ariaCurrent = "page";
-        else row.onclick = () => this.actions.openFile(item.path).catch(e => this.actions.error(String(e)));
+        else {
+          row.title += "\nCtrl+单击在新窗口打开。当前文稿有未保存的修改时会自动另开窗口。";
+          row.onclick = event => {
+            if (event.detail > 1) return;
+            void this.actions.openFile(item.path, event.ctrlKey).catch(e => this.actions.error(String(e)));
+          };
+        }
       }
       row.append(element("span", "", item.name));
     }
@@ -257,11 +263,13 @@ class Chapters {
 
   constructor(private open: () => void, private jump: (line: number) => void) {
     this.panel.ariaLabel = "章节索引";
+    this.list.id = "win-heading-results";
     this.panel.hidden = this.rail.hidden = this.card.hidden = true;
     const row = element("div", "win-pane-row win-heading-search");
     const field = element("label");
     this.search.type = "search";
     this.search.ariaLabel = this.search.placeholder = "搜索标题";
+    this.search.setAttribute("aria-controls", this.list.id);
     this.search.spellcheck = false;
     this.search.onfocus = () => this.announce();
     this.search.oninput = () => this.results();
@@ -279,6 +287,8 @@ class Chapters {
     row.append(field, this.filter);
     this.choices.role = "group";
     this.choices.ariaLabel = "筛选标题";
+    this.choices.id = "win-heading-scopes";
+    this.filter.setAttribute("aria-controls", this.choices.id);
     this.choices.onkeydown = e => {
       if (!["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) return;
       e.preventDefault();
@@ -416,7 +426,7 @@ class Chapters {
       const title = button("", () => this.jump(h.line));
       title.title = h.title;
       title.style.paddingLeft = 7 + (h.level - 1) * 11 + "px";
-      if (h.level <= 2) title.style.fontWeight = "500";
+      if (h.level <= 2) title.style.fontWeight = "600";
       if (this.scope === 3) title.append(element("span", "win-issue", "第 " + h.line + " 行 · " + h.issue));
       title.append(element("span", "win-chapter-name", h.title || "未命名标题"));
       row.append(title, this.bookmark(h));
@@ -553,8 +563,19 @@ export class Panes {
     this.side.ariaLabel = "导航";
     const header = element("div", "win-pane-row win-side-header");
     const tabs = element("div", "win-pane-select");
+    tabs.role = "group";
+    tabs.ariaLabel = "导航内容";
+    tabs.onkeydown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!["ArrowLeft","ArrowRight","Home","End"].includes(event.key)) return;
+      event.preventDefault();
+      const files = event.key === "Home" || (event.key !== "End" && this.tab !== "files");
+      const next = files ? this.fileTab : this.outlineTab;
+      next.click();
+      next.focus({preventScroll:true});
+    };
     tabs.append(this.fileTab, this.outlineTab);
-    header.append(tabs, button("收起侧栏", () => this.sidebar(false), "collapse"));
+    header.append(tabs, button("收起侧栏 (Ctrl+Shift+L)", () => this.sidebar(false), "sidebar"));
     this.body.append(header, this.files.panel);
     this.side.append(this.body);
     fitSidebar(this.side);
@@ -608,13 +629,17 @@ export class Panes {
     }
   }
 
-  setDocument(path: string | null) {
+  setDocument(path: string | null, projectRoot?: string) {
     this.closePanels();
     this.chapters.reset();
     this.sourceLine = 1;
     this.total = this.selection = null;
     this.counter.hidden = true;
     this.setPath(path);
+    if (projectRoot) {
+      this.files.setRoot(projectRoot);
+      this.sidebar(true, "files");
+    }
   }
 
   setPath(path: string | null) {
@@ -699,6 +724,8 @@ export class Panes {
   private layout() {
     this.outlineTab.ariaPressed = String(this.tab === "outline");
     this.fileTab.ariaPressed = String(this.tab === "files");
+    this.outlineTab.tabIndex = this.tab === "outline" ? 0 : -1;
+    this.fileTab.tabIndex = this.tab === "files" ? 0 : -1;
     this.files.panel.hidden = !this.visible || this.tab !== "files";
     if (!this.files.panel.hidden) this.files.show();
     this.chapters.place(this.visible ? this.body : document.body, this.visible && this.tab === "outline", this.editing);

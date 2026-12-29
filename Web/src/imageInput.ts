@@ -1,4 +1,4 @@
-import { fileInsertion, readBase64, type Attachment } from "./attachments";
+import { fileInsertion, isImageFile, readBase64, type Attachment } from "./attachments";
 import { isolateHistory } from "@codemirror/commands";
 import { Annotation } from "@codemirror/state";
 import { dropCursor, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
@@ -17,8 +17,7 @@ function images(data: DataTransfer | null): File[] {
       if (file) files.push(file);
     }
   }
-  return files.filter(file => file.type.startsWith("image/") ||
-    /\.(?:png|jpe?g|gif|webp|heic|avif|tiff?)$/i.test(file.name));
+  return files.filter(isImageFile);
 }
 
 async function save(file: File): Promise<string> {

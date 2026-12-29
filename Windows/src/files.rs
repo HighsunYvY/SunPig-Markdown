@@ -45,8 +45,12 @@ struct Session {
 pub struct Document {
     text: String,
     path: Option<PathBuf>,
+    #[serde(rename = "projectRoot", skip_serializing_if = "Option::is_none")]
+    project_root: Option<PathBuf>,
     name: String,
     recovered: bool,
+    #[serde(rename = "privateDraft")]
+    private_draft: bool,
     #[serde(rename = "pendingImages")]
     pending_images: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -124,7 +128,10 @@ impl Session {
         let name = document_name(self.source_path());
         let pending_images = self.root().is_some_and(|root|
             self.imported.values().any(|origin| !paths::same(origin, root)));
-        Document { text, path: self.path.clone(), name, recovered, pending_images, settings: None }
+        Document {
+            text, path: self.path.clone(), name, recovered, private_draft: self.source_path().is_none(),
+            pending_images, settings: None, project_root: None,
+        }
     }
 
     fn replace(&mut self, next: Session) {
@@ -139,6 +146,15 @@ impl Session {
 }
 
 impl Files {
+    pub(crate) fn check_reopen(&self, path: Option<&Path>) -> Result<()> {
+        if let Some(path) = path {
+            if self.session()?.path.as_deref() != Some(path) || !path.is_absolute() || !path.is_file() {
+                return Err("当前文稿路径已更改，请重新保存后更新。".into());
+            }
+        }
+        Ok(())
+    }
+
     fn session(&self) -> Result<MutexGuard<'_, Session>> {
         self.0.lock().map_err(|_| "文稿状态不可用。".into())
     }
@@ -179,6 +195,27 @@ pub async fn new_document(files: State<'_, Files>) -> Result<Document> {
     }).await
 }
 
+const PROJECT_WINDOW: &str = "--sunpig-project";
+
+#[tauri::command]
+pub async fn open_project_window(files: State<'_, Files>, path: String) -> Result<()> {
+    work(files, move |files| {
+        let session = files.session()?;
+        let root = session.project_root().ok_or("请先打开文件夹。")?;
+        let relative = relative(&path)?;
+        let (_dir, target) = Directory::target(root, &relative, false)?;
+        if !MARKDOWN.contains(&ext(&target).as_str()) {
+            return Err("请选择 Markdown 文稿。".into());
+        }
+        session.check_location(&target)?;
+        let _file = paths::checked(&target, false)?;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        std::process::Command::new(exe)
+            .arg(PROJECT_WINDOW).arg(root).arg(relative)
+            .spawn().map(|_| ()).map_err(|e| format!("无法在新窗口打开文稿。{e}"))
+    }).await
+}
+
 #[tauri::command]
 pub async fn open_document(
     app: AppHandle, files: State<'_, Files>, path: Option<String>, source: Option<String>,
@@ -186,9 +223,24 @@ pub async fn open_document(
     work(files, move |files| {
         let revision = files.session()?.revision;
         let mut _dir = None;
+        let mut startup_project = None;
         let selected = match source.as_deref() {
-            Some("startup") => std::env::args_os().nth(1).map(PathBuf::from)
-                .filter(|p| p.is_absolute() && MARKDOWN.contains(&ext(p).as_str())),
+            Some("startup") => {
+                let mut args = std::env::args_os().skip(1);
+                let first = args.next();
+                if first.as_deref() == Some(std::ffi::OsStr::new(PROJECT_WINDOW)) {
+                    // Recheck both paths in the child before exposing the project.
+                    let root = PathBuf::from(args.next().ok_or("项目目录缺失。")?);
+                    let path = args.next().ok_or("文稿路径缺失。")?;
+                    let (dir, target) = Directory::target(&root, path.to_str().ok_or("文稿路径无效。")?, false)?;
+                    _dir = Some(dir);
+                    startup_project = Some(root);
+                    Some(target)
+                } else {
+                    first.and_then(crate::updates::startup_path)
+                        .filter(|p| p.is_absolute() && MARKDOWN.contains(&ext(p).as_str()))
+                }
+            }
             Some("recent") => {
                 let target = history::resolve(&app, path.as_deref().ok_or("请选择最近文稿。")?)?;
                 _dir = Some(Directory::open(target.parent().ok_or("文稿目录无效。")?, "", false)?);
@@ -200,7 +252,7 @@ pub async fn open_document(
                 let (root, path) = if kind == "link" {
                     (session.root(), linked_path(path)?)
                 } else {
-                    (session.project_root(), relative(path)?)
+                    (session.project_root(), path.to_owned())
                 };
                 let (dir, target) = Directory::target(root.ok_or("请先打开文件夹。")?, &path, false)?;
                 _dir = Some(dir);
@@ -218,7 +270,11 @@ pub async fn open_document(
         let mut session = files.check(revision)?;
         session.check_location(&selected)?;
         session.replace(Session { path: Some(selected.clone()), disk, format, ..Session::default() });
-        let doc = session.document(text, false);
+        let mut doc = session.document(text, false);
+        if let Some(root) = startup_project {
+            session.project = Some(root.clone());
+            doc.project_root = Some(root);
+        }
         drop(session);
         history::record(&app, &selected);
         Ok(Some(doc))
@@ -342,7 +398,7 @@ impl ExportTarget {
     }
 }
 
-fn export_stem(document: &str) -> &str {
+pub(crate) fn export_stem(document: &str) -> &str {
     Path::new(document).file_stem().and_then(|s| s.to_str())
         .filter(|s| component(s)).unwrap_or("未命名")
 }
@@ -457,7 +513,7 @@ pub async fn list_project(
             let mut session = files.session()?;
             // Keep the first displayed folder while navigating its subfolders.
             if session.project.is_none() {
-                session.project = session.path.as_ref().and_then(|path| path.parent()).map(Path::to_owned);
+                session.project = session.project_root().map(Path::to_owned);
             }
             session.project.clone()
         };

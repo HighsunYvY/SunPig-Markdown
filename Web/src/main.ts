@@ -39,19 +39,20 @@ const article = reader.querySelector("article")!;
 // and reports its Markdown line, so neither source nor layout can be lost.
 article.addEventListener("error",event=>{
   const img=event.target;
-  if(!(img instanceof HTMLImageElement) || mode==="pdf" || !img.src.startsWith("sunpig-asset://local/") ||
-      img.nextElementSibling?.classList.contains("sp-relink"))return;
+  if(!(img instanceof HTMLImageElement) || mode==="pdf" || !img.src.startsWith("sunpig-asset://local/"))return;
+  const after=img.closest("a") || img;
+  if(after.nextElementSibling?.classList.contains("sp-relink"))return;
   const button=document.createElement("button");
   button.type="button";button.textContent="重新定位图片…";button.className="sp-action sp-relink";
-  button.addEventListener("click",async e=>{
+  button.addEventListener("click",e=>{
     e.preventDefault();e.stopPropagation();
-    try {
-      if(await (await import("./files")).replaceImage(view,img)){
+    void trackEdit(view, import("./files").then(async ({replaceImage}) => {
+      if (!interactiveReader() || !img.isConnected || (facing() ? !proof?.current : renderedDoc !== view.state.doc)) return;
+      if(await replaceImage(view,img)){
         renderedDoc=null;void drawReader(visibleLine()).catch(failure);
       }
-    }catch(error){failure(error);}
+    })).catch(failure);
   });
-  const after=img.closest("a") || img;
   after.after(button);
 },true);
 let mode: Mode = "live", stamp = 0, scanTimer = 0, positionFrame = 0;

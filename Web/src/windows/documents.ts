@@ -3,7 +3,7 @@ import { readBase64, type Attachment } from "../attachments";
 import { editor, frame, invoke, view } from "./bridge";
 import { exportHTML } from "./offline";
 
-type Doc = {text: string; name: string; path: string | null; recovered: boolean; settings?: unknown; pendingImages?: boolean};
+type Doc = {text: string; name: string; path: string | null; projectRoot?: string; recovered: boolean; privateDraft: boolean; settings?: unknown; pendingImages?: boolean};
 type Draft = {id: string; name: string; modified: number | null};
 type Manifest = Awaited<ReturnType<typeof import("../files").manifest>>;
 const rememberExport = () => localStorage.getItem("win.rememberExport") === "true";
@@ -12,7 +12,7 @@ type Events = {
   renamed(path: string): void;
   title(): void;
   message(text: string): void;
-  canSwitch(): boolean;
+  canSwitch(owner?: HTMLDialogElement): boolean;
   draftSettings(): unknown;
 };
 
@@ -46,9 +46,9 @@ function confirmChange(title: string, detail: string, accept: string, discard = 
   });
 }
 
-async function chooseAssets(manifest: Manifest, pack: boolean, untitled: boolean) {
+async function chooseAssets(manifest: Manifest, pack: boolean, privateDraft: boolean) {
   const count = new Set(manifest.links.filter(path =>
-    pack || !untitled || !path.startsWith("attachments/"))).size;
+    pack || !privateDraft || !path.startsWith("attachments/"))).size;
   if (!count && !manifest.charts.length) return false;
   const detail = [pack ? "文稿包会包含正文和本地图片。" : "另存到其他目录时会复制本地图片。",
     manifest.charts.length ? "图表引用的 " + new Set(manifest.charts).size +
@@ -70,7 +70,10 @@ export class Documents {
   dirty = false;
   auto = localStorage.getItem("win.autosave") === "true";
   busy = false;
+  private exiting = false;
   private autoPaused = false;
+  // A recovered copy can still use the original document's resource folder.
+  private privateDraft = true;
   private pendingImages = false;
   private saved: Text | null = null;
   private timer = 0;
@@ -90,6 +93,7 @@ export class Documents {
     clearTimeout(this.timer);
     this.name = doc.name;
     this.path = doc.path;
+    this.privateDraft = doc.privateDraft;
     this.dirty = doc.recovered;
     this.pendingImages = !!doc.pendingImages;
     this.autoPaused = false;
@@ -139,6 +143,7 @@ export class Documents {
     // An autosave can finish after another edit or an undo. Compare the
     // current editor with the snapshot that actually reached disk.
     this.saved = snapshot;
+    this.privateDraft = result.privateDraft;
     this.pendingImages = !!result.pendingImages;
     this.dirty = !this.atSavedText();
     if (this.dirty) this.schedule();
@@ -201,19 +206,21 @@ export class Documents {
   // finishes. Wait for any in-flight autosave before changing the file root.
   async exclusive(work: () => Promise<unknown>) {
     if (this.busy) return;
-    if (view().compositionStarted || !this.events.canSwitch()) {
-      this.events.message("请先完成当前输入或图片导入。");
-      return;
-    }
+    try { await this.withDocument(work); }
+    catch (error) { this.events.message(String(error)); }
+  }
+
+  private async withDocument(work: () => Promise<unknown>, owner?: HTMLDialogElement) {
+    const ready = () => !view().compositionStarted && this.events.canSwitch(owner);
+    if (this.busy || !ready()) throw Error("请先完成当前输入或图片导入。");
     this.workspace.inert = this.busy = true;
     try {
       await editor().finishEditing();
       await this.writes;
-      if (!this.events.canSwitch()) return;
+      if (!ready()) throw Error("请先完成当前输入或图片导入。");
       await work();
     }
-    catch (error) { this.events.message(String(error)); }
-    finally { this.unlock(); }
+    finally { if (!this.exiting) this.unlock(); }
   }
 
   private async persist(saveAs: boolean) {
@@ -223,7 +230,7 @@ export class Documents {
     const copy = saveAs || !this.path;
     const manifest = copy || (this.pendingImages && text.includes("images/")) ? await editor().files("manifest") : undefined;
     if (revision !== this.revision) throw Error("文稿已更改，请重新保存。");
-    const attachments = copy && manifest ? await chooseAssets(manifest, false, !this.path) : undefined;
+    const attachments = copy && manifest ? await chooseAssets(manifest, false, this.privateDraft) : undefined;
     if (attachments === null) return false;
     const result = await invoke<Doc | null>("save_document", {text, saveAs, manifest, attachments});
     if (!result?.path) return false;
@@ -246,6 +253,19 @@ export class Documents {
 
   save(as = false) { return this.exclusive(() => this.persist(as)); }
 
+  saveBeforeExit(dialog: HTMLDialogElement, action: "install_update" | "start_uninstall") {
+    return this.withDocument(async () => {
+      if ((this.dirty || !this.atSavedText()) && !await this.persist(false))
+        throw Error("文稿尚未保存，操作已暂停。");
+      await this.writes;
+      if (!dialog.open || this.dirty || !this.atSavedText() || !this.events.canSwitch(dialog))
+        throw Error("文稿仍有变化，请完成编辑后重试。");
+      await invoke(action, action === "install_update" ? {reopen: this.path} : {});
+      // Native exit is asynchronous. Keep edits locked until the window closes.
+      this.exiting = true;
+    }, dialog);
+  }
+
   private async mayLeave() {
     if (!this.dirty) return true;
     const choice = await confirmChange("保存对「" + this.name + "」的更改？",
@@ -253,8 +273,12 @@ export class Documents {
     return choice === "discard" || (choice === "accept" && await this.persist(false));
   }
 
-  open(source?: "project" | "link" | "new" | "draft" | "recent", path?: string) {
+  open(source?: "project" | "link" | "new" | "draft" | "recent", path?: string, separate = false) {
     return this.exclusive(async () => {
+      if (source === "project" && path && (separate || this.dirty)) {
+        await invoke("open_project_window", {path});
+        return;
+      }
       if (!await this.mayLeave()) return;
       const doc = source === "new" ? await invoke<Doc>("new_document")
         : source === "draft" ? await invoke<Doc>("recover_draft", {id: path})
@@ -286,7 +310,7 @@ export class Documents {
     return this.exclusive(async () => {
       const text = view().state.doc.toString();
       const manifest = await editor().files("manifest");
-      const attachments = await chooseAssets(manifest, true, !this.path);
+      const attachments = await chooseAssets(manifest, true, this.privateDraft);
       if (attachments === null) return;
       if (await invoke("export_project", {text, manifest, attachments, remember: rememberExport()}))
         this.events.message("已导出文稿包。");

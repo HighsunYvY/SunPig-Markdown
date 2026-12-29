@@ -13,7 +13,8 @@ struct Worker {
     output: BufReader<ChildStdout>,
 }
 
-const MAX_REQUEST: usize = 64 * 1024 * 1024;
+// JSON strings and token metadata can exceed the original 64 MiB document.
+const MAX_REQUEST: usize = 128 * 1024 * 1024;
 const MAX_REPLY: usize = 128 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -97,7 +98,7 @@ impl Drop for Worker {
 #[tauri::command]
 pub async fn solve_layout(app: AppHandle, state: State<'_, Layout>, payload: String) -> Result<String, String> {
     if payload.len() > MAX_REQUEST || payload.contains(['\r', '\n']) {
-        return Err("文稿请求超过 64 MiB 或格式有误。".into());
+        return Err("文稿请求超过 128 MiB 或格式有误。".into());
     }
     let shared = state.inner().0.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -107,7 +108,7 @@ pub async fn solve_layout(app: AppHandle, state: State<'_, Layout>, payload: Str
         }
         let worker = slot.as_mut().ok_or("无法连接文稿核心。")?;
         match worker.solve(&payload) {
-            Ok(mut plan) => match plan.error.take() {
+            Ok(plan) => match plan.error {
                 Some(error) => Err(error),
                 None => plan.result.ok_or_else(|| "文稿核心未返回计算结果。".to_string()),
             },

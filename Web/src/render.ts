@@ -4,7 +4,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import footnotes from "markdown-it-footnote";
 import definitions from "markdown-it-deflist";
-import { compute, sampleText } from "./layoutBridge";
+import { compute, frontMatterPrefix, sampleText } from "./layoutBridge";
 import { sizeCache } from "./sizeCache";
 import { formulaLimit } from "./blockSource";
 
@@ -302,8 +302,9 @@ function plainText(token: Token): string {
 // mapping with text keys. Inspect the syntax tree without expanding aliases.
 async function withoutFrontMatter(source:string) {
   const text = source.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  if (!text.startsWith("---")) return text;
-  const span=await compute<{start:number;end:number;after:number;lines:number}|null>("frontSpan",text);
+  const prefix = frontMatterPrefix(text);
+  if (!prefix) return text;
+  const span=await compute<{start:number;end:number;after:number;lines:number}|null>("frontSpan",prefix);
   if (!span) return text;
   const block = text.slice(span.start,span.end);
   let metadata;

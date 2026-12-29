@@ -8,9 +8,11 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "~2.13.1", features = [] }
+tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "system-proxy"] }
+winreg = "0.56"
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Imaging", "Win32_System_Com"] }
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["sync", "time", "macros"] }
 lopdf = { version = "0.38", default-features = false }
 fontdb = "0.23"
 ttf-parser = "0.25"
@@ -18,7 +20,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 plist = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-base64 = "0.22"
+base64 = "0.23"
 fs2 = "0.4"
 imagesize = "0.14"
 open = "5"
@@ -26,7 +28,7 @@ percent-encoding = "2"
 rfd = "0.15"
 tempfile = "3"
 uuid = { version = "1", features = ["v4"] }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading"] }
 
 [features]
 default = ["custom-protocol"]

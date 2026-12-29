@@ -186,7 +186,7 @@ pub async fn export_pdf(
     let files = files.inner().clone();
     let directory = files::export_folder(&app, &files, remember);
     let selected = spawn_blocking(move || {
-        let stem = Path::new(&name).file_stem().and_then(|s| s.to_str()).unwrap_or("未命名");
+        let stem = files::export_stem(&name);
         let mut dialog = rfd::FileDialog::new().set_title("导出 PDF")
             .add_filter("PDF", &["pdf"]).set_file_name(format!("{stem}.pdf"));
         if let Some(dir) = directory { dialog = dialog.set_directory(dir); }

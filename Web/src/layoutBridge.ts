@@ -5,6 +5,14 @@ export function sampleText(text:string,limit:number) {
   return text.slice(0,limit+Number((text.codePointAt(limit-1)??0)>0xffff));
 }
 
+// Only send the possible YAML header over the native bridge. The solver
+// still validates delimiters and computes offsets in the original UTF-16 text.
+export function frontMatterPrefix(text: string): string | undefined {
+  if (!/^---[ \t]*\n/.test(text)) return;
+  const end = /\n(?:---|\.\.\.)[ \t]*(?=\n|$)/.exec(text);
+  if (end) return text.slice(0, end.index + end[0].length);
+}
+
 // Store JSON, never the mutable objects the renderer attaches to the DOM.
 const recent = sizeCache<string>({entries: 128, total: 1_500_000, perEntry: 500_000, refreshOnHit: true});
 let generation = 0;

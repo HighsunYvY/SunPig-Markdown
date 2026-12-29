@@ -1,13 +1,11 @@
 import type { EditorView } from "@codemirror/view";
 import { isolateHistory, redo, undo } from "@codemirror/commands";
-import { syntaxTree } from "@codemirror/language";
 import type { EditorState, Transaction } from "@codemirror/state";
-import type { SyntaxNode } from "@lezer/common";
 import { previewBlock } from "./render";
 import { compute } from "./layoutBridge";
 import { showFormula } from "./blockEdit";
 import { openTableEditor } from "./table";
-import { applyImageChange, imageParts } from "./imageSize";
+import { applyImageChange, imageParts, previewImages } from "./imageSize";
 import "./previewEdit.css";
 
 type Span = { from: number; to: number };
@@ -76,25 +74,10 @@ async function fieldFor(state: EditorState, target: Element, event: MouseEvent):
 }
 
 async function imageRange(state: EditorState, image: HTMLImageElement) {
-  const {doc} = state;
-  const block = image.closest<HTMLElement>("figure[data-line],p[data-line],li[data-line]");
-  const line = Number(block?.dataset.line);
-  if (!block || !line || line > doc.lines) return;
-  const src = doc.line(line);
-  const images = [...block.querySelectorAll("img")];
-  const matches: SyntaxNode[] = [];
-  syntaxTree(state).iterate({
-    from: src.from, to: src.to,
-    enter(ref) {
-      if (ref.name !== "Image") return;
-      matches.push(ref.node);
-      return false;
-    }
-  });
-  if (images.length !== matches.length) return;
-  const match = matches[images.indexOf(image)];
-  if (!match) return;
-  const parts = await imageParts(doc, match, image.alt);
+  const source = await previewImages(state, image);
+  if (!source) return;
+  const {line, nodes, index} = source;
+  const parts = await imageParts(state.doc, nodes[index], image.alt);
   if (!parts) return;
   return {line, ...parts};
 }

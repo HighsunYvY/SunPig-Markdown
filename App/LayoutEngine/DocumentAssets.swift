@@ -58,19 +58,24 @@ struct DocumentAssets: Decodable {
 }
 
 struct ReplacementImage: Decodable {
-    let url, paragraph: String
+    // Only URL nodes from the Markdown parser can be replaced. A reference
+    // image keeps its slot but has no inline destination.
+    struct Destination: Decodable { let start: Int; let text: String }
+    let url: String
+    let index: Int
+    let destinations: [Destination?]
     struct Target: Encodable { let start, length: Int }
-    private static let image = try! NSRegularExpression(pattern:#"!\[(?:\\.|[^\]\n])*\]\(\s*(?:<([^>\n]+)>|((?:\\.|[^\s()\\]|\([^()\n]*\))+))"#)
     func find() throws -> Target? {
         let path = DocumentAssets.image(url)
         if path.isEmpty { return nil }
-        let source = paragraph as NSString
-        let matches = Self.image.matches(in:paragraph,range:NSRange(location:0,length:source.length)).compactMap { m -> Target? in
-            let r = m.range(at:m.range(at:1).location == NSNotFound ? 2 : 1)
-            guard DocumentAssets.decode(source.substring(with:r)) == path else { return nil }
-            return Target(start:r.location,length:r.length)
+        guard destinations.indices.contains(index), let selected = destinations[index],
+              selected.start >= 0, selected.start <= Int.max - selected.text.utf16.count,
+              DocumentAssets.decode(selected.text) == path,
+              !destinations.enumerated().contains(where: { i, other in
+                  i != index && other.map { DocumentAssets.decode($0.text) == path } == true
+              }) else {
+            throw LayoutFailure("此图片使用了引用式或重复路径，或图片路径已变化，请在源码中修改对应的路径。")
         }
-        guard matches.count == 1 else { throw LayoutFailure("此图片使用了引用式或重复路径，请在源码中修改对应的路径。") }
-        return matches[0]
+        return Target(start:selected.start,length:selected.text.utf16.count)
     }
 }

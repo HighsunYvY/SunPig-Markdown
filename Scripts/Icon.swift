@@ -1,4 +1,4 @@
-// Run swift Scripts/Icon.swift to regenerate the macOS and Windows icons.
+// Run swift Scripts/Icon.swift to regenerate the macOS icons. See Web/windows/icon.mjs for Windows.
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -94,7 +94,7 @@ func icon(pixels: Int) -> CGImage {
     return ctx.makeImage()!
 }
 
-// The icon set and ICO share sizes, as do several 1x and 2x files.
+// Several 1x and 2x files share sizes.
 private var pngBySize = [Int: Data]()
 func png(_ pixels: Int) throws -> Data {
     if let image = pngBySize[pixels] { return image }
@@ -107,25 +107,6 @@ func png(_ pixels: Int) throws -> Data {
     let image = data as Data
     pngBySize[pixels] = image
     return image
-}
-
-// ICO stores a 6-byte header, a 16-byte entry for each size, then the PNGs.
-func writeWindowsIcons(to folder: URL) throws {
-    let sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    var directory = Data([0, 0, 1, 0, UInt8(sizes.count), 0])
-    var images = Data()
-    for pixels in sizes {
-        let image = try png(pixels)
-        let side = UInt8(truncatingIfNeeded: pixels) // 0 denotes 256 px.
-        let offset = 6 + 16 * sizes.count + images.count
-        directory.append(contentsOf: [side, side, 0, 0, 1, 0, 32, 0])
-        for number in [image.count, offset] {
-            withUnsafeBytes(of: UInt32(number).littleEndian) { directory.append(contentsOf: $0) }
-        }
-        images.append(image)
-        if pixels == 256 { try image.write(to: folder.appendingPathComponent("icon.png"), options: .atomic) }
-    }
-    try (directory + images).write(to: folder.appendingPathComponent("icon.ico"), options: .atomic)
 }
 
 try FileManager.default.createDirectory(at: iconSet, withIntermediateDirectories: true)
@@ -142,6 +123,3 @@ tool.arguments = ["-c", "icns", iconSet.path, "-o", destination.path]
 try tool.run()
 tool.waitUntilExit()
 if tool.terminationStatus != 0 { exit(tool.terminationStatus) }
-
-let windows = root.appendingPathComponent("Windows/icons", isDirectory: true)
-if FileManager.default.fileExists(atPath: windows.path) { try writeWindowsIcons(to: windows) }
