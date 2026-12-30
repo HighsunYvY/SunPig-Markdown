@@ -1,9 +1,10 @@
 <div align="center">
   <a href="#关于-sunpig"><img src="docs/readme/sunpig-banner.png" width="100%" alt="SunPig Markdown · 让想法升起。"></a>
   <p>用 Markdown 写报告、绘制科学图表，在本机导出排好版的 PDF。</p>
-  <p><a href="CHANGELOG.md"><b>26KBC0</b></a> &nbsp;·&nbsp; <a href="#从源码构建">macOS 26+</a> &nbsp;·&nbsp; <a href="Windows/README.md">Windows 11 x64 开发中，仅提供源码</a></p>
+  <p><a href="#macos-26">macOS 26+ · 26KBC0</a> &nbsp;·&nbsp; <a href="#windows-11-x64">Windows 11 x64 · 26K7EA</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">更新日志</a></p>
   <p><a href="#从源码构建"><img src="docs/readme/build.svg" width="182" alt="从源码构建"></a></p>
   <p>
+    <a href="#安装与更新">安装与更新</a> &nbsp;·&nbsp;
     <a href="#开始写作">写作</a> &nbsp;·&nbsp;
     <a href="#科学图表">图表</a> &nbsp;·&nbsp;
     <a href="#pdf-排版">PDF</a> &nbsp;·&nbsp;
@@ -35,6 +36,32 @@
 - **波峰目录。** 左侧的短线随指针起伏。悬停看小节摘要，点击跳转，按 <kbd>⌘[</kbd> 回到上一处。
 - **纸张宽度写作。** 写作区跟随纸张和页边距调整。打开写作页界，停笔时就能看到换页位置。
 - **离线使用。** 编辑、绘图和导出都在本机完成。图表与 Mermaid 按需加载，Codex 集成可选。
+
+## 安装与更新
+
+SunPig 以 macOS 为主要开发和验证平台。Windows 版按自己的节奏跟进，共用 Markdown 编辑器、图表和分页引擎。两端分别检查更新。手动下载时，请在 [GitHub Releases](https://github.com/HighsunYvY/SunPig-Markdown/releases) 按平台选择附件，页面上的 **Latest** 可能属于另一个平台。
+
+### macOS 26+
+
+首次安装时，在六位编码对应的发行页找到 `SunPig-Markdown-编码-架构.dmg`。Apple 芯片选 `arm64`，Intel Mac 选 `x86_64`。尚未提供对应镜像时，可以[从源码构建](#从源码构建)。
+
+下载后可在终端输入 `shasum -a 256 `，留一个空格，把 DMG 拖进终端后按回车。将结果与同一版本 `SHA256SUMS-架构` 中该文件的记录比对。若结果不同，请停止安装。需要确认签名时，请用已信任的项目公钥[复核发行包](CONTRIBUTING.md#每次发布)。
+
+1. 双击 DMG，把 **SunPig Markdown** 拖进右侧「应用程序」。若已有旧版，请先保存文稿并退出应用。
+2. 推出磁盘镜像，从「应用程序」打开 SunPig。首次打开前，请先确认下载来源和版本。当前分发采用本机临时签名，尚无 Apple Developer ID 签名和公证。若系统无法验证开发者，确认来源可信后可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中选择「仍要打开」。遇到损坏或恶意软件警告时，请停止安装。
+3. 想让 Markdown 默认用 SunPig 打开，可在访达选中一份 `.md` 文件，按 **⌘I**，在「打开方式」中选择 SunPig Markdown，再点「全部更改」。[在 Mac 上选取打开文件的 App](https://support.apple.com/zh-cn/guide/mac-help/mh35597/mac)
+
+**以后更新**　从「应用程序」或 `~/Applications` 启动发行版，选择 **SunPig Markdown → 检查更新…**。可以先看变更说明，再决定是否安装。请在重启前保存文稿，完成区块编辑、图片导入和技能安装。
+
+「自动检查更新」默认关闭。开启后，应用运行期间约每天检查一次，安装仍由你确认。编辑、绘图、导出和随附技能的安装均可离线完成。
+
+源码构建、Preview 和从镜像直接启动的副本只提供手动检查。首次从早期版本切换到支持应用内更新的发行版，请按上面的步骤安装一次 DMG。发布页中的应用 ZIP 供更新器使用，独立的 `SunPig-Codex` 压缩包供 Codex 用户选用。
+
+### Windows 11 x64
+
+打开 [Windows 26K7EA 发行页](https://github.com/HighsunYvY/SunPig-Markdown/releases/tag/windows-26K7EA)，下载名称以 `-windows-x64-setup.exe` 结尾的安装包，按向导安装。Windows 发行标签以 `windows-` 开头，末尾的 `-r1`、`-r2` 表示同一功能版本的后续修订。
+
+从主菜单选择 **检查更新…**，查看变更后再下载。安装前请保存并关闭其他 SunPig 窗口。当前文稿在保存成功后才会进入安装流程。Windows 版默认每天自动检查，可在排版与导出的「文档」页关闭。开发环境和本地构建步骤见 [Windows 说明](Windows/README.md)。
 
 ## 开始写作
 
@@ -233,6 +260,8 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 - `$sunpig-markdown` 帮你组织报告、检查扩展语法与交叉引用，准备可复用的排版预设。
 - `$sunpig-graphics` 根据已有实验数据生成图表和数据表，再对照原始记录核验读数。
 
+**技能随应用一起分发，单独管理版本。** 首次安装需要你主动确认。两项技能都由 SunPig 安装且保持原样时，Mac 发行版会提示可用的技能更新。选择「稍后」后，仍可手动更新。两端都能在「Codex 集成…」查看本机与随附版本。遇到本地改动、同名技能或更高版本时，窗口会说明原因并保留现有内容。
+
 <details>
 <summary><b>查看安装界面、示例指令与移除方式</b></summary>
 
@@ -244,16 +273,40 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 
 > 请用 `$sunpig-markdown` 和 `$sunpig-graphics` 把已有实验结果整理成一份报告。保留原始数据，画出不同批量下的响应时间曲线，核对图中的数值和正文引用。
 
-点击安装后，应用从本地资源将技能写入 `~/.agents/skills/`。若技能尚未出现，请重启 Codex。可在同一窗口检查、更新或移除技能。应用会保留你修改过的文件。已使用 SunPig 独立插件时，无需重复安装。
+点击安装后，应用从本地资源将技能写入 `~/.agents/skills/`。若技能尚未出现，请重启 Codex。在同一窗口移除技能时，SunPig 只移除自己安装且内容未改动的副本，保留文稿和实验数据。
+
+</details>
+
+<details>
+<summary><b>只使用 Codex 时，如何单独安装或升级插件？</b></summary>
+
+随附技能和独立插件任选一种。下载发行版中的 `SunPig-Codex-版本号.zip`，或运行 `make codex-plugin` 生成 `build/SunPig-Codex.zip`。解压后把整个 `SunPig-Codex` 文件夹保存在固定位置，保留其中的隐藏目录 `.agents`。
+
+使用支持 `codex plugin` 的 Codex CLI，打开终端，进入该文件夹的上一级目录，执行以下命令。
+
+```sh
+codex plugin marketplace add "$PWD/SunPig-Codex"
+codex plugin add sunpig@sunpig-local
+codex plugin list --marketplace sunpig-local
+```
+
+在 Codex 中调用 `$sunpig:sunpig-markdown` 和 `$sunpig:sunpig-graphics`。升级时先保留旧目录的副本，将新版解压到原位置，再执行上面的后两条命令核对版本。SunPig 的技能窗口只管理应用安装的两项技能。
+
+移除独立插件和本地来源时，执行以下命令。解压的源目录会保留在原处。
+
+```sh
+codex plugin remove sunpig@sunpig-local
+codex plugin marketplace remove sunpig-local
+```
 
 </details>
 
 ## 从源码构建
 
-| 平台 | 26KBC0 的状态 | 构建入口 |
+| 平台 | 构建产物 | 构建入口 |
 | --- | --- | --- |
-| macOS 26+ | 可在本机构建和运行，本文截图来自 Mac 版。 | [Makefile](Makefile) |
-| Windows 11 x64 | 开发中，仅提供源码。原生应用和安装包待 Windows 实机验证。 | [Windows 环境与构建步骤](Windows/README.md) |
+| macOS 26+ | 本地 App、独立 Preview 或签名更新发行包。本文截图来自 Mac 版。 | [Makefile](Makefile) |
+| Windows 11 x64 | 面向当前用户的安装向导。 | [Windows 环境与构建步骤](Windows/README.md) |
 
 **在 Mac 上构建**需要 Swift 6.2+、macOS 26 或更新的 SDK、Node.js 24.x（至少 24.14.0）、npm 11、Python 3.9+ 和 `make`。建议使用完整的 Xcode。用 `xcode-select -p` 确认开发工具路径后，在仓库根目录执行以下命令。
 
@@ -273,6 +326,7 @@ open "build/SunPig Markdown.app"
 | `make preview` | 生成使用独立应用标识和偏好的 `build/SunPig Markdown Preview.app`。建议用文稿副本试用。 |
 | `make CONFIG=debug` | 生成调试版应用。 |
 | `make run` | 构建并打开应用。 |
+| `make codex-plugin` | 单独生成本地 Codex 插件包。 |
 
 要检查分页、续表、增量重排、图表快照和缺失值处理，可在仓库根目录执行以下命令。
 
@@ -286,7 +340,7 @@ node --test Web/tests/pageBreaks.test.mjs
 - [Windows](Windows) 提供 Tauri 客户端、WebView2 集成和排版进程入口，前端适配代码在 [Web/src/windows](Web/src/windows)。
 - [Resources](Resources) 保存图标和应用声明。[Scripts](Scripts) 提供图标生成、第三方声明收集和技能打包工具。[skills](skills) 存放可选技能。
 
-可用 Xcode 打开 `Package.swift` 编辑原生代码。完整应用由 Makefile 一并打包网页资源和文档类型声明。公开分发前还需处理签名、公证及第三方许可核查。
+可用 Xcode 打开 `Package.swift` 编辑原生代码。完整应用由 Makefile 一并打包网页资源和文档类型声明。普通构建无需更新密钥。制作 DMG、签名更新包和核对发行文件见[贡献指南](CONTRIBUTING.md#macos-发行包)。
 
 </details>
 

@@ -1,13 +1,40 @@
 param(
-    [switch]$Installer,
+    [switch]$ReuseWebDependencies,
     [string]$LayoutDirectory
 )
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
-$Output = Join-Path $Root 'build\windows'
 $Layout = Join-Path $PSScriptRoot 'gen\layout'
 $WorkerName = 'SunPigLayout.exe'
+$savedEnvironment = @{}
+foreach ($name in 'Path','CARGO_HOME','RUSTUP_HOME','npm_config_cache','ASTRO_TELEMETRY_DISABLED','SDKROOT') {
+    $savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+try {
 $env:ASTRO_TELEMETRY_DISABLED = '1'
+$Tools = Join-Path $Root 'build\toolchain'
+if (Test-Path -LiteralPath "$Tools\node\node.exe") {
+    $env:Path = "$Tools\node;$env:Path"
+    $env:npm_config_cache = "$Tools\npm-cache"
+}
+if (Test-Path -LiteralPath "$Tools\rust\cargo\bin\cargo.exe") {
+    $env:CARGO_HOME = "$Tools\rust\cargo"
+    $env:RUSTUP_HOME = "$Tools\rust\rustup"
+    $env:Path = "$env:CARGO_HOME\bin;$env:Path"
+}
+$swift = "$Tools\swift\LocalApp\Programs\Swift"
+if (Test-Path -LiteralPath "$swift\Toolchains") {
+    $compiler = Get-ChildItem -Path "$swift\Toolchains\*\usr\bin\swiftc.exe" |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($compiler) {
+        $toolVersion = $compiler.Directory.Parent.Parent.Name.Split('+')[0]
+        $sdk = "$swift\Platforms\$toolVersion\Windows.platform\Developer\SDKs\Windows.sdk"
+        if (Test-Path -LiteralPath $sdk) {
+            $env:SDKROOT = $sdk
+            $env:Path = "$($compiler.DirectoryName);$Tools\swift;$env:Path"
+        }
+    }
+}
 
 function Invoke-BuildCommand([string]$Command, [string[]]$Arguments) {
     & $Command @Arguments
@@ -68,7 +95,7 @@ function Copy-LayoutRuntime([string]$Worker, [string]$PrivateDirectory) {
     }
 }
 
-# Only the worker and its current DLL set belong in either distribution.
+# Keep stale runtime DLLs out of the installer's gen/layout wildcard.
 function Publish-LayoutFiles([string]$Source, [string]$Destination) {
     New-Item -ItemType Directory -Path $Destination -Force | Out-Null
     Get-ChildItem -LiteralPath $Destination -File -Filter '*.dll' | ForEach-Object {
@@ -109,10 +136,13 @@ try {
     Publish-LayoutFiles $Stage $Layout
 } finally { Remove-Item -LiteralPath $Stage -Recurse -Force }
 
-New-Item -ItemType Directory -Path $Output -Force | Out-Null
 Push-Location (Join-Path $Root 'Web')
 try {
-    Invoke-BuildCommand 'npm.cmd' @('ci', '--ignore-scripts', '--no-audit', '--no-fund')
+    if (!$ReuseWebDependencies) {
+        Invoke-BuildCommand 'npm.cmd' @('ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline')
+    } elseif (!(Test-Path -LiteralPath 'node_modules\.bin\astro.cmd')) {
+        throw 'Web dependencies missing. Run the build without -ReuseWebDependencies.'
+    }
     Invoke-BuildCommand 'npm.cmd' @('run', 'check')
     Invoke-BuildCommand '.\node_modules\.bin\astro.cmd' @('build', '--config', 'astro.windows.config.mjs')
     $notices = Join-Path $PSScriptRoot 'gen\ThirdPartyNotices.txt'
@@ -135,20 +165,28 @@ $previousTarget = $env:CARGO_TARGET_DIR
 try {
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target'
     Invoke-BuildCommand 'python.exe' @('-X', 'utf8', '..\Scripts\package_codex.py', '--output', 'gen\SunPigCodex')
-    if ($Installer) {
-        Invoke-BuildCommand 'cargo' @('tauri', 'build', '--bundles', 'nsis')
-        $version = (Get-Content -Raw -LiteralPath 'gen\package.json' | ConvertFrom-Json).version
-        $installers = Get-ChildItem -LiteralPath 'target\release\bundle\nsis' -File -Filter "*_${version}_*.exe"
-        if (!$installers) { throw "Cannot find the NSIS bundle for $version." }
-        $installers | Copy-Item -Destination $Output -Force
+    Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination 'gen\LICENSE' -Force
+    $release = Get-Content -Raw -LiteralPath 'gen\package.json' | ConvertFrom-Json
+    $label = $release.label
+    if ($label -cnotmatch '\A[0-9]{2}[A-Z][0-9A-F]{3}(-r[1-9][0-9]*)?\z') { throw 'Invalid Windows release label.' }
+    $localTauri = Join-Path $Tools 'tauri\node_modules\.bin\tauri.cmd'
+    $arguments = @('build', '--ci', '--bundles', 'nsis', '--', '--locked')
+    if (Test-Path -LiteralPath $localTauri -PathType Leaf) {
+        Invoke-BuildCommand $localTauri $arguments
     } else {
-        Invoke-BuildCommand 'cargo' @('build', '--release', '--locked')
+        Invoke-BuildCommand 'cargo' (@('tauri') + $arguments)
     }
-    Copy-Item 'target\release\sunpig-markdown.exe' (Join-Path $Output 'SunPig Markdown.exe')
-    Copy-Item 'gen\ThirdPartyNotices.txt' $Output -Force
-    Copy-Item -LiteralPath 'gen\SunPigCodex' -Destination $Output -Recurse -Force
-    Publish-LayoutFiles $Layout (Join-Path $Output 'layout')
+    $output = Join-Path $Root "build\windows\updates\$label"
+    New-Item -ItemType Directory -Path $output -Force | Out-Null
+    $installer = Join-Path $output "SunPig-Markdown-$label-windows-x64-setup.exe"
+    & "$PSScriptRoot\customize-installer.ps1" -Installer $installer
+    Write-Host "Installer: $installer"
 } finally {
     $env:CARGO_TARGET_DIR = $previousTarget
     Pop-Location
+}
+} finally {
+    foreach ($name in $savedEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name], 'Process')
+    }
 }

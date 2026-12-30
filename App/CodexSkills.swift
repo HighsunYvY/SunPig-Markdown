@@ -7,8 +7,13 @@ struct SkillIssue: LocalizedError {
 }
 
 /// Installs two user skills from the signed app, without invoking Codex,
-/// Python or a network service. Neither startup nor editing touches this code.
+/// Python or a network service. Editing never depends on these files.
 struct CodexSkills: Sendable {
+    static var current: Self {
+        Self(home: FileManager.default.homeDirectoryForCurrentUser,
+             resources: (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("SunPigCodex"))
+    }
+
     enum Skill: String, CaseIterable, Codable, Sendable {
         case markdown = "sunpig-markdown"
         case graphics = "sunpig-graphics"
@@ -112,6 +117,12 @@ struct CodexSkills: Sendable {
         }
         var removable: [Skill] { entries.compactMap { $0.owned?.skill } }
         var complete: Bool { entries.allSatisfy { $0.state == .installed && !$0.legacy } }
+
+        // A missing or user-edited folder needs a decision in the manager.
+        // An upgrade reminder must never double as a first-install prompt.
+        var canSuggestUpdate: Bool {
+            offer == .update && entries.allSatisfy { $0.owned != nil }
+        }
     }
 
     let home: URL
@@ -190,6 +201,17 @@ struct CodexSkills: Sendable {
         return try Status(version: payload.version, entries: payload.items.map {
             try entry($0, skills: skills, legacy: legacy)
         })
+    }
+
+    /// Probe just our own receipts before loading the bundled skills at launch.
+    func pendingUpdate() throws -> Status? {
+        let user = try SkillFolder(root: home)
+        guard let skills = try user.child(".agents")?.child("skills") else { return nil }
+        for skill in Skill.allCases {
+            guard try skills.child(skill.rawValue)?.contains(Receipt.filename) == true else { return nil }
+        }
+        let status = try inspect()
+        return status.canSuggestUpdate ? status : nil
     }
 
     private struct Step {

@@ -25,6 +25,9 @@ final class MarkdownDocument: NSDocument {
     private var imageOrigins: [String: URL] = [:]
     var imageFolder: URL? { fileURL?.deletingLastPathComponent() ?? draftFolder }
     var contents: String { buffer as String }
+    @MainActor var busyForUpdate: Bool {
+        savingAutomatically || session?.blockEditing == true || session?.importingImages == true
+    }
 
     // Untitled documents can use the same relative Markdown as saved documents.
     func prepareImageFolder() throws -> URL {

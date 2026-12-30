@@ -5,11 +5,9 @@ import SwiftUI
 @MainActor
 final class CodexIntegrationWindow: NSWindow {
     private let model: IntegrationModel
+    var changingFiles: Bool { model.changingFiles }
 
-    init(store: CodexSkills = CodexSkills(
-        home: FileManager.default.homeDirectoryForCurrentUser,
-        resources: (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("SunPigCodex")
-    )) {
+    init(store: CodexSkills = .current) {
         model = IntegrationModel(store: store)
         super.init(contentRect: NSRect(x: 0, y: 0, width: 526, height: 420),
                    styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
@@ -22,8 +20,13 @@ final class CodexIntegrationWindow: NSWindow {
         center()
     }
 
-    func present() {
-        model.perform()
+    func present(suggestion: CodexSkills.Status? = nil) {
+        if let suggestion {
+            guard !isVisible, !model.busy, suggestion.canSuggestUpdate else { return }
+            model.suggest(suggestion)
+        } else {
+            model.perform()
+        }
         makeKeyAndOrderFront(nil)
     }
 }
@@ -34,13 +37,23 @@ private final class IntegrationModel: ObservableObject {
     @Published private(set) var status: CodexSkills.Status?
     @Published private(set) var error: String?
     @Published private(set) var busy = false
+    @Published private(set) var suggested = false
+    private(set) var changingFiles = false
 
     init(store: CodexSkills) { self.store = store }
+
+    func suggest(_ state: CodexSkills.Status) {
+        error = nil
+        status = state
+        suggested = true
+    }
 
     func perform(_ action: CodexSkills.Action? = nil) {
         guard !busy else { return }
         if action != nil && status == nil { return }
         busy = true
+        changingFiles = action != nil
+        suggested = false
         let expected = status
         Task {
             let (state, issue) = await Task.detached(priority: .userInitiated) { [store] () -> (CodexSkills.Status?, String?) in
@@ -56,6 +69,7 @@ private final class IntegrationModel: ObservableObject {
             }.value
             status = state
             error = issue
+            changingFiles = false
             busy = false
         }
     }
@@ -71,7 +85,8 @@ private struct IntegrationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 9) {
-                Text("在 Codex 中使用 SunPig").font(.system(size: 18, weight: .semibold))
+                Text(model.suggested ? "Codex 技能有更新" : "在 Codex 中使用 SunPig")
+                    .font(.system(size: 18, weight: .semibold))
                 if let version = model.status?.version {
                     Text("随附版本 \(version)").font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -85,7 +100,9 @@ private struct IntegrationView: View {
                     .accessibilityLabel("重新检查").help("重新检查用户技能")
             }
             if let status = model.status {
-                Text("安装到当前账户后，Codex 可以在不同项目中按需使用这两项技能。")
+                Text(model.suggested
+                     ? "新版技能已随应用提供。你也可以稍后从「Codex 集成」离线更新。"
+                     : "安装到当前账户后，Codex 可以在不同项目中按需使用这两项技能。")
                 VStack(spacing: 0) {
                     ForEach(status.entries, id: \.skill) { entry in
                         if entry.skill != .markdown { Divider().padding(.leading, 54) }
@@ -128,13 +145,13 @@ private struct IntegrationView: View {
             }
             Divider()
             HStack {
-                if let status = model.status, !status.removable.isEmpty {
+                if let status = model.status, !model.suggested, !status.removable.isEmpty {
                     Button("移除\(status.removable.count == 2 ? "两" : "一")项技能…", role: .destructive) {
                         confirmRemoval = true
                     }
                 }
                 Spacer()
-                Button("完成", action: close).keyboardShortcut(.cancelAction)
+                Button(model.suggested ? "稍后" : "完成", action: close).keyboardShortcut(.cancelAction)
                 if let status = model.status, let offer = status.offer {
                     Button(offerLabel(status)) {
                         copied = false

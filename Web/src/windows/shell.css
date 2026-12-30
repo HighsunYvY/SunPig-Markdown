@@ -104,9 +104,11 @@
 .win-copy-option input {margin:0;accent-color:var(--caret)}
 .win-confirm footer button:first-child:nth-last-child(3) {margin-right:auto}
 .win-confirm footer button.destructive {color:#c44336}
-.win-about {text-align:center;width:280px}
+.win-about {text-align:center;width:340px}
 .win-about img {width:76px;height:76px;margin:2px auto 12px}
-.win-about p {font-variant-numeric:tabular-nums}
+.win-about .win-release-code {font:500 14px/1.5 "Cascadia Mono",Consolas,monospace;letter-spacing:1.5px;margin:5px 0 22px}
+.win-about.win-confirm footer {justify-content:center;flex-wrap:wrap}
+.win-about.win-confirm footer .destructive {color:light-dark(#ad302b,#ff938c)}
 .win-about button {min-width:76px}
 .win-exporting :is(#win-titlebar,#win-main,.win-menu) {pointer-events:none}
 #win-toast {left:50%;transform:translateX(-50%);bottom:46px;max-width:min(600px,88vw);padding:10px 16px;overflow-wrap:anywhere}

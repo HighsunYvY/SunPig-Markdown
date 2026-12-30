@@ -16,10 +16,81 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.async { DraftStorage.offerRecovery() }
+        DispatchQueue.main.async {
+            DraftStorage.offerRecovery()
+            self.updates.start()
+            self.suggestSkillUpdate()
+        }
     }
 
-    private lazy var codexWindow = CodexIntegrationWindow()
+    private var codexWindow: CodexIntegrationWindow?
+    private var pendingSkillUpdate: CodexSkills.Status?
+    private let checkedSkillsKey = "checkedBundledCodexVersion"
+    private let skillWindowEvents = [NSApplication.didBecomeActiveNotification,
+                                     NSWindow.didBecomeKeyNotification, NSWindow.didEndSheetNotification]
+    private lazy var updates = SoftwareUpdates { [weak self] in
+        self?.codexWindow?.changingFiles == true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard codexWindow?.changingFiles == true else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = "正在更改 Codex 技能"
+        alert.informativeText = "请等技能处理完成后再退出 SunPig。"
+        alert.runModal()
+        return .terminateCancel
+    }
+
+    private func suggestSkillUpdate() {
+        let defaults = UserDefaults.standard
+        guard SoftwareUpdates.installed,
+              let version = Bundle.main.infoDictionary?["SunPigCodexVersion"] as? String,
+              defaults.string(forKey: checkedSkillsKey) != version else { return }
+        let store = CodexSkills.current
+        Task {
+            do {
+                let suggestion = try await Task.detached(priority: .utility) {
+                    try store.pendingUpdate()
+                }.value
+                guard let suggestion, codexWindow == nil else {
+                    defaults.set(version, forKey: checkedSkillsKey)
+                    return
+                }
+                guard suggestion.version == version else { return }
+                pendingSkillUpdate = suggestion
+                // The installer may relaunch us in the background. Wait for the
+                // app to be active and any launch or recovery sheet to finish.
+                for event in skillWindowEvents {
+                    NotificationCenter.default.addObserver(self, selector: #selector(retrySkillSuggestion),
+                                                           name: event, object: nil)
+                }
+                showPendingSkillUpdate()
+            } catch {
+                // Defer inaccessible folders to the explicit manager. Retry at next launch.
+            }
+        }
+    }
+
+    @objc private func retrySkillSuggestion(_ notification: Notification) {
+        DispatchQueue.main.async { self.showPendingSkillUpdate() }
+    }
+
+    private func showPendingSkillUpdate() {
+        guard let suggestion = pendingSkillUpdate, NSApp.isActive, NSApp.modalWindow == nil,
+              NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+        clearSkillSuggestion()
+        codexWindow = CodexIntegrationWindow()
+        codexWindow?.present(suggestion: suggestion)
+    }
+
+    private func clearSkillSuggestion() {
+        guard let suggestion = pendingSkillUpdate else { return }
+        pendingSkillUpdate = nil
+        for event in skillWindowEvents {
+            NotificationCenter.default.removeObserver(self, name: event, object: nil)
+        }
+        UserDefaults.standard.set(suggestion.version, forKey: checkedSkillsKey)
+    }
 
     @objc private func showAbout(_ sender: Any?) {
         // AppKit prefixes digit-leading application versions with "Version".
@@ -39,7 +110,9 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showCodexIntegration(_ sender: Any?) {
-        codexWindow.present()
+        clearSkillSuggestion()
+        if codexWindow == nil { codexWindow = CodexIntegrationWindow() }
+        codexWindow?.present()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -78,6 +151,7 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let app = menu("SunPig Markdown")
         app.addItem(withTitle: "关于 SunPig Markdown", action: #selector(showAbout(_:)), keyEquivalent: "").target = self
+        updates.addMenuItems(to: app)
         app.addItem(.separator())
         app.addItem(withTitle: "Codex 集成…", action: #selector(showCodexIntegration(_:)), keyEquivalent: "").target = self
         app.addItem(.separator())

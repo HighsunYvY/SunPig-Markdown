@@ -57,9 +57,10 @@ export function installedFonts() {
     .catch(() => []);
 }
 
-export type Option = "win.autosave" | "win.rememberExport";
+export type Option = "win.autosave" | "win.rememberExport" | "win.autoUpdate";
 export function option(key: Option) {
-  return localStorage.getItem(key) === "true";
+  const value = localStorage.getItem(key);
+  return key === "win.autoUpdate" ? value !== "false" : value === "true";
 }
 
 export function setOption(key: Option, value: boolean) {

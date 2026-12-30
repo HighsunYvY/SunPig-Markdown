@@ -22,7 +22,8 @@ function items(s: Status): Record<string, Menu> {
       ["save","保存","save","Ctrl+S"], ["saveAs","另存为…","save","Ctrl+Shift+S"],
       ["auto","自动保存已命名文稿","", "", s.auto], null,
       ["@edit","编辑与格式","format"], ["@view","显示","sidebar"], ["@export","导出","export"], null,
-      ["codex","Codex 集成…","source"], ["about","关于 SunPig Markdown","note"], ["close","关闭窗口","close","Ctrl+W"]
+      ["codex","Codex 集成…","source"], ["updates","检查更新…","refresh"],
+      ["about","关于 SunPig Markdown","note"], ["close","关闭窗口","close","Ctrl+W"]
     ],
     edit: [
       ["undo","撤销","undo","Ctrl+Z"],["redo","重做","redo","Ctrl+Y"],null,

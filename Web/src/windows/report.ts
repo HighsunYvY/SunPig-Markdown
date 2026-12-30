@@ -10,6 +10,8 @@ import "./report.css";
 type Actions = PreviewActions & {
   changed: () => void;
   toolbar?: () => void;
+  checkUpdates: () => void;
+  about: () => void;
 };
 
 const styles = { original: "Original", academic: "Academic" };
@@ -435,6 +437,12 @@ export class Report {
       group("本机通用选项",
         preference("停笔后自动保存已命名文稿", "win.autosave"),
         preference("导出时记住上次使用的文件夹", "win.rememberExport"))
+    );
+    this.content.append(
+      group("软件更新",
+        preference("每天自动检查更新", "win.autoUpdate"),
+        button("检查更新…", this.actions.checkUpdates, "report-link"),
+        button("关于 SunPig Markdown", this.actions.about, "report-link"))
     );
   }
 

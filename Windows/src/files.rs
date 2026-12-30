@@ -139,6 +139,15 @@ impl Session {
 }
 
 impl Files {
+    pub(crate) fn check_reopen(&self, path: Option<&Path>) -> Result<()> {
+        if let Some(path) = path {
+            if self.session()?.path.as_deref() != Some(path) || !path.is_absolute() || !path.is_file() {
+                return Err("当前文稿路径已更改，请重新保存后更新。".into());
+            }
+        }
+        Ok(())
+    }
+
     fn session(&self) -> Result<MutexGuard<'_, Session>> {
         self.0.lock().map_err(|_| "文稿状态不可用。".into())
     }
@@ -187,7 +196,7 @@ pub async fn open_document(
         let revision = files.session()?.revision;
         let mut _dir = None;
         let selected = match source.as_deref() {
-            Some("startup") => std::env::args_os().nth(1).map(PathBuf::from)
+            Some("startup") => std::env::args_os().nth(1).and_then(crate::updates::startup_path)
                 .filter(|p| p.is_absolute() && MARKDOWN.contains(&ext(p).as_str())),
             Some("recent") => {
                 let target = history::resolve(&app, path.as_deref().ok_or("请选择最近文稿。")?)?;

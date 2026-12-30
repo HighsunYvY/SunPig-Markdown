@@ -5,6 +5,7 @@ mod integration;
 mod layout;
 mod media;
 mod pdf;
+mod updates;
 
 use tauri::{http, webview::NewWindowResponse, Manager, WebviewWindowBuilder};
 
@@ -30,6 +31,8 @@ fn external_link(href: String) -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::Updates::default())
         .manage(files::Files::default())
         .manage(layout::Layout::default())
         .manage(pdf::Exports::default())
@@ -69,6 +72,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            updates::start_uninstall, updates::check_update, updates::download_update,
+            updates::update_progress, updates::cancel_update, updates::install_update,
             external_link, new_window, files::new_document, files::open_document, files::save_document,
             files::write_draft, files::clear_draft_record, files::discard_draft, files::list_drafts, files::recover_draft,
             files::import_image, files::local_files, files::open_project, files::list_project,

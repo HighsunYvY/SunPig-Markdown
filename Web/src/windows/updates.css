@@ -1,0 +1,44 @@
+.win-updates.win-confirm {
+  width:452px;
+  max-width:92vw;
+  max-height:90dvh;
+  overflow:auto;
+  scrollbar-width:thin;
+}
+.win-updates.win-confirm p {font-variant-numeric:tabular-nums;white-space:pre-line}
+.win-updates.win-confirm footer {flex-wrap:wrap}
+.win-updates.win-confirm footer:empty {display:none}
+.win-updates .win-update-notes {
+  max-height:min(320px,40dvh);
+  margin:-5px 0 20px;
+  padding:12px 14px;
+  overflow:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  white-space:pre-wrap;
+  line-height:1.65;
+  border:1px solid var(--win-line);
+  border-radius:10px;
+  background:color-mix(in srgb,var(--surface) 56%,transparent);
+}
+.win-updates .win-update-notes:focus-visible {outline:2px solid var(--caret)}
+.win-updates progress {
+  display:block;
+  width:100%;
+  height:8px;
+  margin:-4px 0 18px;
+  accent-color:var(--caret);
+}
+.win-update-notice.win-confirm {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  right:16px;
+  bottom:52px;
+  padding:12px 14px;
+  max-width:calc(100vw - 32px);
+  z-index:29;
+}
+.win-update-notice button:first-child {margin-left:6px}
+.win-exporting .win-update-notice {display:none}

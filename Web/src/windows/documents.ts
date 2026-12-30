@@ -12,7 +12,7 @@ type Events = {
   renamed(path: string): void;
   title(): void;
   message(text: string): void;
-  canSwitch(): boolean;
+  canSwitch(owner?: HTMLDialogElement): boolean;
   draftSettings(): unknown;
 };
 
@@ -70,6 +70,7 @@ export class Documents {
   dirty = false;
   auto = localStorage.getItem("win.autosave") === "true";
   busy = false;
+  private exiting = false;
   private autoPaused = false;
   private pendingImages = false;
   private saved: Text | null = null;
@@ -201,19 +202,21 @@ export class Documents {
   // finishes. Wait for any in-flight autosave before changing the file root.
   async exclusive(work: () => Promise<unknown>) {
     if (this.busy) return;
-    if (view().compositionStarted || !this.events.canSwitch()) {
-      this.events.message("请先完成当前输入或图片导入。");
-      return;
-    }
+    try { await this.withDocument(work); }
+    catch (error) { this.events.message(String(error)); }
+  }
+
+  private async withDocument(work: () => Promise<unknown>, owner?: HTMLDialogElement) {
+    const ready = () => !view().compositionStarted && this.events.canSwitch(owner);
+    if (this.busy || !ready()) throw Error("请先完成当前输入或图片导入。");
     this.workspace.inert = this.busy = true;
     try {
       await editor().finishEditing();
       await this.writes;
-      if (!this.events.canSwitch()) return;
+      if (!ready()) throw Error("请先完成当前输入或图片导入。");
       await work();
     }
-    catch (error) { this.events.message(String(error)); }
-    finally { this.unlock(); }
+    finally { if (!this.exiting) this.unlock(); }
   }
 
   private async persist(saveAs: boolean) {
@@ -245,6 +248,19 @@ export class Documents {
   }
 
   save(as = false) { return this.exclusive(() => this.persist(as)); }
+
+  saveBeforeExit(dialog: HTMLDialogElement, action: "install_update" | "start_uninstall") {
+    return this.withDocument(async () => {
+      if ((this.dirty || !this.atSavedText()) && !await this.persist(false))
+        throw Error("文稿尚未保存，操作已暂停。");
+      await this.writes;
+      if (!dialog.open || this.dirty || !this.atSavedText() || !this.events.canSwitch(dialog))
+        throw Error("文稿仍有变化，请完成编辑后重试。");
+      await invoke(action, action === "install_update" ? {reopen: this.path} : {});
+      // Native exit is asynchronous. Keep edits locked until the window closes.
+      this.exiting = true;
+    }, dialog);
+  }
 
   private async mayLeave() {
     if (!this.dirty) return true;
