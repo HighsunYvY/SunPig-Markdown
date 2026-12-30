@@ -1,6 +1,6 @@
 import { ViewPlugin, type EditorView, type ViewUpdate } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
-import { openTableEditor } from "./table";
+import { notice, openTableEditor } from "./table";
 import { updateImage } from "./imageSize";
 import { blockParts } from "./blockSource";
 import { editBlock } from "./blockEdit";
@@ -13,6 +13,7 @@ const label = (kind: string) => kind === "Table" ? "表格" : kind === "Image" ?
   kind.endsWith("Math") ? "公式" : "代码";
 const paths = {
   edit: "M4 12 13 3q1-1 2 0l2 2q1 1 0 2l-9 9-5 1zM12 5l3 3",
+  palette: "M10 2a8 8 0 1 0 0 16c1.4 0 2.1-1.3 1.4-2.5S11.1 13 13 13h1.5C19.8 13 19.4 2 10 2ZM6 10h.2M8 6.5h.2M12.1 6.5h.2M14.5 9.5h.2",
   below: "M3 4h14M3 8h9M3 14h6m5-3v6m-3-3h6",
   left: "M3 4h14M3 8h9M3 12h14M3 16h9",
   center: "M3 4h14M6 8h8M3 12h14M6 16h8",
@@ -60,6 +61,8 @@ export function attachBlockTools(view: EditorView, el: HTMLElement, source: stri
 export const blockTools = ViewPlugin.fromClass(class {
   bar = floatingToolbar("sp-object-tools");
   current?: Target;
+  chart?: HTMLElement;
+  closePalette?: () => void;
   pointer?: Target;
   timer = 0;
   frame = 0;
@@ -68,6 +71,7 @@ export const blockTools = ViewPlugin.fromClass(class {
     const {bar} = this;
     bar.onpointerenter = () => clearTimeout(this.timer);
     bar.onpointerleave = () => this.hover();
+    bar.addEventListener("focusout", () => this.schedule());
     view.dom.append(bar);
   }
 
@@ -87,6 +91,8 @@ export const blockTools = ViewPlugin.fromClass(class {
   }
 
   update(update: ViewUpdate) {
+    if (update.docChanged || update.selectionSet) this.closePalette?.();
+    if (update.focusChanged && this.bar.contains(document.activeElement)) return;
     if (update.selectionSet || update.docChanged || update.focusChanged) {
       this.choose(undefined, !update.view.hasFocus || update.view.compositionStarted);
     } else if (update.geometryChanged || update.viewportChanged) this.schedule();
@@ -95,6 +101,7 @@ export const blockTools = ViewPlugin.fromClass(class {
   selected() {
     const {view} = this;
     if (view.compositionStarted || view.state.readOnly || document.querySelector("dialog:modal")) return;
+    if (this.closePalette && this.current?.el.isConnected) return this.current;
     const {main, ranges} = view.state.selection;
     if (ranges.length !== 1) return;
     if (main.empty && this.pointer?.el.isConnected) return this.pointer;
@@ -114,9 +121,13 @@ export const blockTools = ViewPlugin.fromClass(class {
       this.frame = 0;
       const target = this.selected();
       const {view, bar} = this;
-      if (target !== this.current) {
+      const chart = target?.kind === "FencedCode"
+        ? target.el.querySelector<HTMLElement>("figure.sp-chart:has(.sp-plot svg)") ?? undefined : undefined;
+      if (target !== this.current || chart !== this.chart) {
+        this.closePalette?.();
         this.current?.el.classList.remove("sp-active");
         this.current = target;
+        this.chart = chart;
         // Release handlers holding the previous widget and its Markdown.
         bar.replaceChildren();
         if (target) this.render(target);
@@ -125,7 +136,7 @@ export const blockTools = ViewPlugin.fromClass(class {
       const bounds = view.scrollDOM.getBoundingClientRect();
       const box = (target.el.querySelector(".sp-image") ?? target.el).getBoundingClientRect();
       bar.hidden = box.bottom <= bounds.top || box.top >= bounds.bottom || bounds.width < 48;
-      if (bar.hidden) return;
+      if (bar.hidden) { this.closePalette?.(); return; }
       // Resizing the column changes the presets without replacing the widget.
       if (target.kind === "Image") {
         const column = view.contentDOM.clientWidth;
@@ -192,6 +203,34 @@ export const blockTools = ViewPlugin.fromClass(class {
     } else {
       const title = "编辑" + name;
       button(title, () => edit(view, target), paths.edit, title);
+      const figure = this.chart;
+      if (figure) {
+        bar.setAttribute("aria-label","图表工具");
+        const trigger = toolButton("图表配色",paths.palette,16);
+        trigger.append("配色");
+        trigger.setAttribute("aria-haspopup","menu");
+        trigger.setAttribute("aria-expanded","false");
+        trigger.onkeydown = event => {
+          if (event.key === "ArrowDown") { event.preventDefault(); trigger.click(); }
+        };
+        trigger.onclick = async () => {
+          if (this.closePalette) { this.closePalette(); view.focus(); return; }
+          const from = position(view,target);
+          if (from === undefined || view.compositionStarted || view.state.readOnly) return;
+          const done = () => { this.closePalette = undefined; this.schedule(); };
+          this.closePalette = done;
+          try {
+            const {openPalette} = await import("./charts/paletteMenu");
+            if (this.closePalette !== done) return;
+            if (!trigger.isConnected || position(view,target) !== from) { done(); return; }
+            this.closePalette = openPalette(view,trigger,figure,from,source,target.prefix,done);
+          } catch {
+            done();
+            notice(view,"配色菜单加载失败，请重试。");
+          }
+        };
+        bar.append(trigger);
+      }
     }
     const markup = kind === "Table" || kind === "Image";
     const copy = button("复制" + name + (markup ? " Markdown" : kind.endsWith("Math") ? " LaTeX" : ""),
@@ -216,6 +255,7 @@ export const blockTools = ViewPlugin.fromClass(class {
   }
 
   destroy() {
+    this.closePalette?.();
     cancelAnimationFrame(this.frame);
     clearTimeout(this.timer);
     this.current?.el.classList.remove("sp-active");

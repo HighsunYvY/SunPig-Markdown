@@ -25,7 +25,7 @@ export async function parts(host: HTMLElement, canvas: SVGSVGElement, model: Plo
   host.replaceWith(group);
   group.append(host, legend);
   sectors.forEach(({path,label},i)=>{
-    const mark=path ? svg("path",{d:path,fill:color(i),stroke:"var(--surface)",
+    const mark=path ? svg("path",{class:"sp-sector",d:path,fill:color(i),stroke:"var(--surface)",
       "stroke-width":seam,"stroke-linejoin":"round"}) :
       fractions[i]===1 ? svg("circle",{cx:center,cy:center,r:(radius+inner)/2,
         fill:"none",stroke:color(i),"stroke-width":radius-inner}) : undefined;

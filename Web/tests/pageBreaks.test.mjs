@@ -10,6 +10,8 @@ import { ChangeSet, Text } from "@codemirror/state";
 import { parser } from "@lezer/markdown";
 import { ChartSources } from "../src/charts/bridge.ts";
 import { filterSheet, parseOptions, readSheet } from "../src/charts/data.ts";
+import { withPalette } from "../src/charts/paletteEdit.ts";
+import { defaultPalette, paletteColors, palettes, segmentText } from "../src/charts/palettes.ts";
 import { size } from "../src/pageBreaks.ts";
 
 // Independent reference solver for differential tests. Never loaded by the app.
@@ -340,6 +342,64 @@ test.before(()=>{
   }}}}};
 });
 test.after(()=>{delete globalThis.window;});
+
+test("only Sea Salt Coral and Blue Pink are selectable; the ramp spans every category count",()=>{
+  assert.deepEqual(palettes.map(p=>p.id),["sea-salt-coral","blue-pink"]);
+  assert.equal(defaultPalette,"sea-salt-coral");
+  const stops = ["#1F3B73","#3A5A96","#5C7FB8","#8AA6CE","#B3C4E0","#D4C2D2","#E3AEBE","#EFA5B4"];
+  assert.deepEqual(paletteColors("blue-pink",8),stops);
+  assert.deepEqual(stops.map(segmentText),["#fff","#fff","#000","#000","#000","#000","#000","#000"]);
+  assert.deepEqual(paletteColors("blue-pink",1),[stops[0]]);
+  assert.deepEqual(paletteColors("blue-pink",3),[stops[0],"#9FB5D7",stops[7]]);
+  for (const count of [2,4,5,8,9,10,24,80]) {
+    const colors = paletteColors("blue-pink",count,true);
+    assert.equal(colors[0],stops[0]);
+    assert.equal(colors.at(-1),stops.at(-1));
+    assert.equal(new Set(colors).size,count);
+    assert.ok(colors.every(c=>/^#[\dA-F]{6}$/.test(c)));
+    assert.deepEqual(paletteColors(defaultPalette,count,true),Array(count).fill("#5878A6"));
+  }
+  assert.equal(new Set(paletteColors(defaultPalette,9)).size,9);
+});
+
+test("chart palette edits preserve literal data, comments, identifiers, source and nested filters", async () => {
+  const block = "source: data.csv # keep\nwhere: {palette: 01}\nx: step\ny: value\npanels:\n  - title: 分组一\n  - title: 分组二\n";
+  const added = await withPalette(block,"sea-salt-coral");
+  assert.equal(added, "palette: sea-salt-coral\n"+block);
+  assert.equal((await parseOptions("line",added)).where.palette, "01");
+  assert.equal(await withPalette(added,"blue-pink"),"palette: blue-pink\n"+block);
+  const annotated = "type: line\npalette: 'google' # 保留注释\ndata: |\n  x,y\n  01,1.200\n  palette: google,0";
+  assert.equal(await withPalette(annotated,"blue-pink"),annotated.replace("'google'","'blue-pink'"));
+  const json = '{"type":"line","data":[{"x":"01","v":1.1000},{"x":"02","v":null},{"x":"03"}]}';
+  const flow = await withPalette(json,"blue-pink");
+  assert.equal(JSON.parse(flow).palette, "blue-pink");
+  assert.equal(await withPalette(flow,"sea-salt-coral"),flow.replace("blue-pink","sea-salt-coral"));
+  assert.equal((await parseOptions("",flow)).data[0].v,"1.1000");
+  for (const raw of ["x,y\n01,0\n02,1.00","x\ty\n01\t0\n02\t1.00\n","|x|y|\n|--|--|\n|01|0|\n|02|1.00|",
+    '[{"x":1,"y":null},{"x":2,"y":0}]']) {
+    const changed = await withPalette(raw,"blue-pink");
+    assert.equal((await parseOptions("line",changed)).data,raw);
+    assert.equal(await withPalette(changed,"blue-pink"),changed);
+    assert.equal((await parseOptions("line",await withPalette(changed,"sea-salt-coral"))).data,raw);
+  }
+});
+
+test("chart palettes are a closed top-level choice shared by panels and retained in snapshots",async()=>{
+  const body = "source: a.csv\nx: x\ny: y\n";
+  assert.equal((await parseOptions("column",body)).palette,undefined);
+  for(const {id} of palettes)
+    assert.equal((await parseOptions("column",body+"palette: "+id)).palette,id);
+  for(const id of ["auto","original","academic","google","morandi","morandi-vivid"])
+    assert.equal((await parseOptions("column",body+"palette: "+id)).palette,defaultPalette);
+  const spec = await parseOptions("column",body+"palette: blue-pink");
+  const [snapshot] = native(["snapshot:"+JSON.stringify({spec:JSON.stringify(spec),order:Object.keys(spec),
+    data:{fields:["x","y"],rows:[["01","1.00"]],absent:[[]]},panels:[]})]);
+  assert.equal((await parseOptions("column",snapshot)).palette,spec.palette);
+  await assert.rejects(parseOptions("pie",body+"palette: missing"),/palette/);
+  await assert.rejects(parseOptions("table",body+"palette: blue-pink"),/palette/);
+  await assert.rejects(parseOptions("line",body+"panels:\n  - palette: blue-pink\n  - title: 第二组"),/palette/);
+  await assert.rejects(withPalette(body+"palette: blue-pink\npalette: sea-salt-coral","sea-salt-coral"));
+});
 
 test("tables and plots keep distinct zero, null, missing and repeated observations", async () => {
   const settings = await parseOptions("line", "source: log.jsonl\nx: step\ny: value\nwhere: {run: 01}");

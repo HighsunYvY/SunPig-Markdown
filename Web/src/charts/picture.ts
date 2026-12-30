@@ -58,7 +58,8 @@ export async function picture(figure:HTMLElement) {
     root.append(sw.classList.contains("line") ?
       svg("line",{x1:x(r),x2:x(r)+r.width,y1:y(r)+1,y2:y(r)+1,stroke:style.color,
         "stroke-width":2,"stroke-dasharray":sw.classList.contains("dashed")?"6 4":sw.classList.contains("dotted")?"1 4":"none",opacity:style.opacity}) :
-      svg("rect",{x:x(r),y:y(r),width:r.width,height:r.height,rx:r.width/4,fill:style.color}));
+      svg("rect",{x:x(r),y:y(r),width:r.width,height:r.height,rx:r.width/4,fill:style.color,
+        stroke:style.borderTopColor,"stroke-width":style.borderTopWidth}));
   }
   const walk=document.createTreeWalker(figure,NodeFilter.SHOW_TEXT);
   const range=new Range();

@@ -22,7 +22,7 @@ function tool(label: string, path: string, action: () => void) {
   return button;
 }
 
-function notice(view: EditorView, message: string) {
+export function notice(view: EditorView, message: string) {
   view.dom.querySelector(".sp-table-notice")?.remove();
   const note = document.createElement("div");
   note.className = "sp-glass sp-table-notice";

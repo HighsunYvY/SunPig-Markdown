@@ -1,13 +1,4 @@
 .prose figure.sp-chart {
-  --series-0: #0169cc;
-  --series-1: #74837c;
-  --series-2: #8046d9;
-  --series-3: #dd631a;
-  --series-4: #008d72;
-  --series-5: #c34683;
-  --series-6: #987b05;
-  --series-7: #4e566e;
-  --series-8: #c54035;
   margin: 22px 0;
   text-align: left;
   font: 400 12px/18px var(--sans);
@@ -17,19 +8,26 @@
   break-inside: avoid;
   white-space: normal;
 }
-@media screen and (prefers-color-scheme: dark) {
-  :root:not([data-mode=pdf]) :is(#editor,#reader:not(.sp-facing,[data-pdf=academic])) figure.sp-chart:not(.sp-sheet *) {
-    --series-0: #56acff;
-    --series-1: #afc4b9;
-    --series-2: #b58aff;
-    --series-3: #ff9052;
-    --series-4: #39c9a1;
-    --series-5: #ff85b6;
-    --series-6: #edca54;
-    --series-7: #99a6d6;
-    --series-8: #ff8378;
-  }
+/* The document appearance changes thin strokes and edges only. The colour
+   of the filled marks comes from the selected chart or panel. */
+.sp-chart[data-palette=sea-salt-coral], .sp-chart[data-palette=sea-salt-coral] .sp-panel {
+  --sp-edge:color-mix(in srgb, var(--series-0) 44%, var(--surface));
+  /* A 2px stroke of sea salt disappears on paper. Keep area fills intact
+     and use the same higher-contrast ink for thin lines and their keys. */
+  --trace-3:light-dark(color-mix(in srgb,var(--series-3) 78%,var(--ink)),var(--series-3));
+  --trace-4:light-dark(color-mix(in srgb,var(--series-4) 85%,var(--ink)),var(--series-4));
+  --trace-5:light-dark(color-mix(in srgb,var(--series-5) 72%,var(--ink)),var(--series-5));
+  --trace-6:light-dark(color-mix(in srgb,var(--series-6) 69%,var(--ink)),var(--series-6));
+  --trace-7:light-dark(color-mix(in srgb,var(--series-7) 48%,var(--ink)),var(--series-7));
 }
+.sp-chart[data-palette=blue-pink], .sp-chart[data-palette=blue-pink] .sp-panel {
+  --sp-edge:light-dark(transparent,#adcaff66);
+}
+.sp-chart :is(.sp-bar-mark,.sp-time-mark,.sp-point-key path,.sp-points:not([fill="var(--surface)"])) {
+  stroke:var(--sp-edge);stroke-width:.75px;
+}
+.sp-chart[data-palette=sea-salt-coral] .sp-sector { stroke:var(--sp-edge) }
+.sp-chart .sp-key:not(.line) { border:.75px solid var(--sp-edge) }
 .prose .sp-chart-title {
   display: block; color: var(--ink); font: 550 14px/22px var(--sans);
   letter-spacing: -.01em; margin-bottom: 10px;
@@ -68,7 +66,7 @@
 .sp-chart > .sp-legend { margin-bottom:12px }
 .sp-chart .sp-reference { stroke:var(--marker); stroke-width:1.25; stroke-dasharray:4 4; }
 .sp-chart .sp-tip-more { color:var(--muted); padding-left:16px; font-size:11px; }
-.sp-chart svg .sp-inverse { fill:var(--surface); font-weight:600; }
+.sp-chart svg .sp-inverse { font-weight:600 }
 .sp-chart .sp-plot { position: relative; min-width: 0; max-width: 100%; outline-offset: 4px }
 .sp-chart .sp-plot:focus-visible { outline: 1px solid var(--caret); border-radius: 3px }
 .sp-chart svg { display: block; width: 100%; height: auto; overflow: visible }
@@ -108,18 +106,7 @@
 [data-mode=pdf] .prose figure.sp-chart { margin: 10pt 0 }
 [data-pdf=academic] .prose figure.sp-chart { margin: 9pt 2%; text-align: left }
 
-/* Use staggered lightness and redundant line/point keys in print.
-   The Original screen and export palette stays unchanged. */
 [data-pdf=academic] .prose figure.sp-chart {
-  --series-0: #143951;
-  --series-1: #a87031;
-  --series-2: #614481;
-  --series-3: #448474;
-  --series-4: #86283f;
-  --series-5: #477da7;
-  --series-6: #6e5208;
-  --series-7: #383a44;
-  --series-8: #bc6452;
   --muted: #444;
   --marker: #676767;
 }

@@ -3,13 +3,17 @@
   width: 99px; min-width: 30px; height: 9px; border-radius: 2px; overflow: hidden;
 }
 .sp-chart svg.sp-pair-key { flex: none; width: 12px; height: 12px }
-/* The blue and orange ramps cross the text contrast threshold at
-   different opacities, especially against the dark reader surface. */
+.sp-chart { --heat-zero:color-mix(in srgb, var(--ink) 7%, var(--surface)) }
+/* Older engines need separate text thresholds for navy and muted blue. */
 .sp-chart svg text.sp-heat-value { font-weight: 500; fill: #000 }
-.sp-chart svg text.sp-heat-value.deep { fill: #fff }
+.sp-chart svg text.sp-heat-value.deep,
+.sp-chart[data-palette=blue-pink] svg text.sp-heat-value.navy { fill: #fff }
 @media screen and (prefers-color-scheme: dark) {
   :root:not([data-mode=pdf]) .prose:not([data-design]) .sp-chart svg text.sp-heat-value { fill: #fff }
   :root:not([data-mode=pdf]) .prose:not([data-design]) .sp-chart svg text.sp-heat-value.bright { fill: #000 }
+}
+@supports (color:contrast-color(white)) {
+  .sp-chart[data-palette] svg text.sp-heat-value { fill:contrast-color(var(--cell-ink)) !important }
 }
 /* Interval endpoints and quartiles describe one observation. They do not
    denote separate colour series in the inspection popup. */

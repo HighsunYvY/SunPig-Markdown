@@ -1,4 +1,5 @@
 import { compute } from "../layoutBridge";
+import { colorScope } from "./palettes";
 import { column, number, type Cell, type Options, type Sheet } from "./data";
 import { color, html, inspection, label, measureText, wrapLabels, svg, type Locator } from "./marks";
 import { rename } from "./model";
@@ -95,7 +96,13 @@ async function matrix(c: Chart): Promise<Locator> {
   const diverging = lo < 0 && hi > 0;
   function shade(n: number) {
     const level = diverging ? Math.abs(n) / Math.max(-lo, hi) : hi <= 0 ? (hi - n) / (hi - lo) : (n - lo) / (hi - lo);
-    return {hue: n < 0 || hi <= 0 ? 3 : 0, alpha: .09 + .91 * level};
+    const negative = n < 0 || hi <= 0;
+    const ink = color(negative ? 1 : 0);
+    // Use one neutral zero on both sides of a signed scale. A missing
+    // observation still leaves the surface completely blank.
+    const fill = diverging && level < 1
+      ? `color-mix(in srgb, ${ink} ${100*level}%, var(--heat-zero))` : ink;
+    return {negative, fill, level, alpha:diverging ? 1 : .09 + .91*level};
   }
   const scale = html("div", "sp-legend"), key = html("span", "sp-heat-key");
   const legend = await formatter({...o, digits: undefined}, [{values: [lo, hi]}]);
@@ -107,8 +114,8 @@ async function matrix(c: Chart): Promise<Locator> {
   const ramp = svg("svg", {class: "sp-heat-scale", viewBox: "0 0 99 9", preserveAspectRatio: "none", "aria-hidden": "true"});
   for (let i = 0; i <= 32; i++) {
     const v = lo + (hi - lo) * (i / 32);
-    const {hue, alpha} = shade(v);
-    ramp.append(svg("rect", {x: i * 3, y: 0, width: 3, height: 9, fill: color(hue), "fill-opacity": alpha}));
+    const {fill, alpha} = shade(v);
+    ramp.append(svg("rect", {x: i * 3, y: 0, width: 3, height: 9, fill, "fill-opacity": alpha}));
   }
   key.append(html("span", "", legend(lo)), ramp, html("span", "", legend(hi)));
   c.head.append(scale);
@@ -137,13 +144,17 @@ async function matrix(c: Chart): Promise<Locator> {
   };
   cells.forEach(({v}, i) => {
     const [x, y] = position(i);
-    const {hue, alpha} = shade(v ?? lo);
+    const {negative, fill, alpha, level} = shade(v ?? lo);
     if (v != null) canvas.append(svg("rect", {x: x - w / 2 + 1, y: y - h / 2 + 1, width: w - 2,
-      height: h - 2, rx: 2, fill: color(hue), "fill-opacity": alpha}));
+      height: h - 2, rx: 2, fill, "fill-opacity": alpha}));
     if (!texts[i]) return;
     const text = label(x, y + 4, texts[i], "middle", v == null ? "" : "sp-heat-value");
-    if (v != null && hue === 0 && alpha >= .9) text.classList.add("deep");
-    if (v != null && alpha >= (hue === 0 ? .65 : .62)) text.classList.add("bright");
+    if (v != null) {
+      if (!negative && level >= .89) text.classList.add("deep");
+      if (!negative && level >= .68) text.classList.add("navy");
+      if (negative && level >= .59) text.classList.add("bright");
+      text.style.setProperty("--cell-ink", alpha === 1 ? fill : `color-mix(in srgb, ${fill} ${alpha*100}%, var(--surface))`);
+    }
     canvas.append(text);
   });
   return {
@@ -382,6 +393,7 @@ async function timeline(c: Chart): Promise<Locator> {
     formatted:!!(o.range || o.format || o.digits != null || o.unit || c.y.some(k=>o.formats && Object.hasOwn(o.formats,k)))
   });
   const {lanes,spans}=result, dated=!!result.ticks;
+  colorScope(c.host.parentElement!,lanes.length);
   c.rows=spans.map(s=>input[s.index]);
   const {low:lo,high:hi}=await statistics(c,spans.map(s=>[s.a,s.b]));
   const names = c.rows.map(r => rename(o, r.id));
@@ -416,10 +428,10 @@ async function timeline(c: Chart): Promise<Locator> {
   spans.forEach(({a, b, lane}, i) => {
     const center = layout.rows[i].y, cy = center - (texts ? 7 : 0);
     const x1 = x(a), x2 = x(b), h = texts ? 10 : 14;
-    if (a === b) canvas.append(svg("circle", {cx: x1, cy, r: 4.5, fill: color(lane)}));
+    if (a === b) canvas.append(svg("circle", {class:"sp-time-mark", cx: x1, cy, r: 4.5, fill: color(lane)}));
     else {
       if (x2 - x1 < .5) throw Error("时间跨度相差过大，短事件无法辨识，请分段绘制。");
-      canvas.append(svg("rect", {x: x1, y: cy - h / 2, width: x2 - x1, height: h, rx: Math.min(3, (x2 - x1) / 3), fill: color(lane)}));
+      canvas.append(svg("rect", {class:"sp-time-mark", x: x1, y: cy - h / 2, width: x2 - x1, height: h, rx: Math.min(3, (x2 - x1) / 3), fill: color(lane)}));
     }
     if (!texts) return;
     const w = measure(texts[i]);

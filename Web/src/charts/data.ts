@@ -1,5 +1,6 @@
 import { compute } from "../layoutBridge.ts";
 import { parseDocument } from "yaml";
+import type { Palette } from "./palettes.ts";
 
 // Keep labels, IDs and displayed table values as text. Only columns actually
 // used for geometry are converted to numbers, after validating the whole cell.
@@ -63,7 +64,7 @@ export type Options = {
   order?: "x" | "input"; details?: string[]; view?: "chart" | "table" | "both";
   interval?: Interval; markers?: Marker[]; lines?: Record<string, LineStyle>; stacked?: boolean;
   phases?: Phase[]; size?: string;
-  panels?: Options[]; sharedLegend?: boolean;
+  panels?: Options[]; sharedLegend?: boolean; palette?: Palette;
 };
 
 export function number(value:string,field:string,sheet:Sheet) {
@@ -75,21 +76,25 @@ export function number(value:string,field:string,sheet:Sheet) {
   return n;
 }
 
-export async function parseOptions(kind: string, source: string): Promise<Options> {
+// The colour picker edits the original scalar ranges from this same parser.
+// Re-serializing YAML would alter comments, decimal precision and identifiers.
+export async function chartConfig(source: string) {
   const {text:input,yaml}=await compute<{text:string;yaml:boolean}>("chartInput",source);
+  if (!yaml) return {input, doc:undefined, spec:{data:input} as Dict};
+  // Keep IDs such as 01 and quoted "null" literal. Only unquoted YAML
+  // nulls use a typed scalar, matching the behavior of JSON input.
+  const doc = parseDocument(input, {schema: "failsafe", customTags: ["null"], prettyErrors: false});
+  const error = doc.errors[0] ?? doc.warnings[0];
+  if (error) throw Error(`请检查图表配置第 ${input.slice(0, error.pos[0]).split("\n").length} 行。`);
   let spec: unknown;
-  if (yaml) {
-    // Keep IDs such as 01 and quoted "null" literal. Only unquoted YAML
-    // nulls use a typed scalar, matching the behavior of JSON input.
-    const doc = parseDocument(input, {schema: "failsafe", customTags: ["null"], prettyErrors: false});
-    const error = doc.errors[0] ?? doc.warnings[0];
-    if (error) throw Error(`请检查图表配置第 ${input.slice(0, error.pos[0]).split("\n").length} 行。`);
-    try { spec = doc.toJS({maxAliasCount: 0}); }
-    catch { throw Error("图表配置不支持 YAML 别名。"); }
-  } else {
-    spec = {data: input};
-  }
+  try { spec = doc.toJS({maxAliasCount: 0}); }
+  catch { throw Error("图表配置不支持 YAML 别名。"); }
   if (!dict(spec)) throw Error("请提供图表配置或数据。");
+  return {input,doc,spec};
+}
+
+export async function parseOptions(kind: string, source: string): Promise<Options> {
+  const {spec}=await chartConfig(source);
   const {data,...options} = spec;
   const plan = await compute<Options>("chartOptions",{kind,options,
     hasData:data!=null,structured:Array.isArray(data)||dict(data)});

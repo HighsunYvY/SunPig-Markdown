@@ -163,6 +163,14 @@ struct ChartOptions: Decodable {
             case "scale": _ = try v.choice(k,"linear log")
             case "format": _ = try v.choice(k,Self.format)
             case "view": _ = try v.choice(k,"chart table both")
+            case "palette":
+                if type == "table" { throw LayoutFailure("palette 只用于图形，请移除独立表格的配色选项。") }
+                // Read old preview documents without changing their Markdown.
+                if let name = v.string, ["auto","original","academic","morandi","morandi-vivid","google"].contains(name) {
+                    out[k] = .text("sea-salt-coral")
+                } else {
+                    _ = try v.choice(k,"sea-salt-coral blue-pink")
+                }
             case "order": _ = try v.choice(k,"x input")
             case "interval": out[k] = try interval(v)
             case "phases","markers": out[k] = try spans(v,k)

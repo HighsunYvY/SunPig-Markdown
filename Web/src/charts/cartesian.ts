@@ -1,6 +1,6 @@
 import { compute } from "../layoutBridge";
 import { axis, formatter, ticks, type Axis } from "./scale";
-import { color, html, label, measureText, wrapLabels, pointKey, px, svg, swatch, type Locator } from "./marks";
+import { color, lineColor, html, label, measureText, wrapLabels, pointKey, px, svg, swatch, type Locator } from "./marks";
 import { rename, type Plot, type Series } from "./model";
 import { configFor, formatCell } from "./formats";
 import { nearest } from "./nearest";
@@ -45,11 +45,11 @@ function printSymbol(model: Plot, i: number) {
 function printKey(model: Plot, i: number) {
   const series = model.series[i];
   const key = svg("svg", {class: "sp-stroke-key", viewBox: "0 0 28 12", "aria-hidden": "true"});
-  key.append(svg("path", {d:"M1 6H27", stroke: color(series.color), "stroke-linecap":"round",
+  key.append(svg("path", {d:"M1 6H27", stroke: lineColor(series.color), "stroke-linecap":"round",
     "stroke-width": series.line === "faint" ? 1.25 : 2, "stroke-dasharray":linePattern(model, i),
     opacity: series.line === "faint" ? .34 : 1}));
   if (printSymbol(model,i)) {
-    key.append(svg("path", {d:shape(series.color%9,14,6,3.3), fill:color(series.color),
+    key.append(svg("path", {d:shape(series.color%9,14,6,3.3), fill:lineColor(series.color),
       stroke:"var(--surface)", "stroke-width":.6}));
   }
   return key;
@@ -203,7 +203,8 @@ async function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Ax
     series.forEach((s,j)=>{
       const v = s.values[i], bound = s.intervals?.[i];
       const b = stacked ? m : m+(j-(k-1)/2)*(thickness+gap);
-      const ink = color(s.color);
+      const swatchIndex = !dots && series.length===1 ? i : s.color;
+      const ink = color(swatchIndex);
       if (v == null) {
         const mark = formatCell(o,s.key,s.raw[i],s.rows[i]);
         if (mark) canvas.append(horizontal ? label(left,b+4,mark,"start") : label(b,zero-6,mark));
@@ -214,8 +215,8 @@ async function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Ax
         if (stacked) {
           const r = horizontal ? {x:Math.min(base,end),y:a,width:Math.abs(end-base),height:thickness}
             : {x:a,y:Math.min(base,end),width:thickness,height:Math.abs(end-base)};
-          canvas.append(svg("rect",{...r,fill:ink}));
-        } else canvas.append(svg("path",{d:barPath(horizontal?base:a,horizontal?a:base,
+          canvas.append(svg("rect",{class:"sp-bar-mark",...r,fill:ink}));
+        } else canvas.append(svg("path",{class:"sp-bar-mark",d:barPath(horizontal?base:a,horizontal?a:base,
           end-base,thickness,horizontal),fill:ink}));
       }
       if (bound) canvas.append(svg("path",{d:whisker(pos(bound.low),pos(bound.high),b,
@@ -229,6 +230,7 @@ async function bars(canvas: SVGSVGElement, model: Plot, width: number, scale: Ax
           throw Error("堆叠区块内放不下数值，请关闭 values 并使用数据表。");
         const mid = (end+base)/2;
         const value = label(horizontal?mid:m,horizontal?m+4:mid+4,text,"middle","sp-inverse");
+        value.style.fill = `var(--on-series-${swatchIndex})`;
         canvas.append(value);
         return;
       }
@@ -356,7 +358,7 @@ async function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis,
       if (bounds && (points || o.interval?.style==="bars"))
         errors+=whisker(y(bounds.low),y(bounds.high),p,Math.min(4,(right-left)/(n*2)),false);
     });
-    const stroke=color(s.color),faint=s.line==="faint";
+    const stroke=lineColor(s.color),faint=s.line==="faint";
     const dash = linePattern(model, j);
     if (errors) canvas.append(svg("path",{d:errors,fill:"none",stroke,"stroke-width":1.3,opacity:.85}));
     if (d) canvas.append(svg("path",{d,fill:"none",stroke,"stroke-width":faint?1.15:area?1.6:2.3,
@@ -365,7 +367,7 @@ async function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis,
       "stroke-width":.6, class:"sp-print-marks"}));
     if (symbols) {
       const attrs={class:"sp-points","data-symbol":s.color,"stroke-linejoin":"round"};
-      if (dots) front.push(svg("path",{...attrs,d:dots,fill:stroke,opacity:.92,
+      if (dots) front.push(svg("path",{...attrs,d:dots,fill:color(s.color),opacity:.92,
         stroke:"var(--surface)","stroke-width":.65}));
       if (hollow) zeros.push(svg("path",{...attrs,d:hollow,fill:"var(--surface)",stroke,"stroke-width":1.2}));
     } else if (dots) canvas.append(svg("path",{d:dots,fill:"none",stroke,"stroke-linecap":"round",
@@ -377,7 +379,7 @@ async function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis,
     const values = series.flatMap(s=>s.values.flatMap((v,i)=>{
       if (v==null) return [];
       const text=format(s,i);
-      return [{text,ink:color(s.color),width:measure(text),x:positions[i],y:y(s.intervals?.[i]?.high ?? s.ends?.[i] ?? v)-10}];
+      return [{text,ink:lineColor(s.color),width:measure(text),x:positions[i],y:y(s.intervals?.[i]?.high ?? s.ends?.[i] ?? v)-10}];
     }));
     const plan = await compute<{items:{index:number;x:number}[]}>("chartLabels",{kind:"values",left,right,
       items:values.map(({x,y,width})=>({x,y,width}))});
@@ -407,8 +409,8 @@ async function trace(canvas:SVGSVGElement, model:Plot, width:number, scale:Axis,
         if (v==null) return;
         if (symbols) {
           g.append(svg("circle",{cx,cy:y(v),r:markRadius(i)*1.55+2,fill:"none",
-            stroke:color(s.color),"stroke-width":1.5}));
-        } else g.append(svg("circle",{cx,cy:y(v),r:4.3,fill:color(s.color),
+            stroke:lineColor(s.color),"stroke-width":1.5}));
+        } else g.append(svg("circle",{cx,cy:y(v),r:4.3,fill:lineColor(s.color),
           stroke:"var(--surface)","stroke-width":1.6}));
       });
       return g;

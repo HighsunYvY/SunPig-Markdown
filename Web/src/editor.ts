@@ -121,7 +121,10 @@ class FragmentWidget extends WidgetType {
         }).catch(() => { note("图表加载失败"); view.requestMeasure(); });
       }
       if (el.querySelector(".sp-chart-source")) {
-        void showCharts(el, false, () => view.requestMeasure()).catch(() => {
+        void showCharts(el, false, () => {
+          view.requestMeasure();
+          if (el.isConnected && el.classList.contains("sp-active")) view.plugin(blockTools)?.schedule();
+        }).catch(() => {
           note("图表加载失败");
           view.requestMeasure();
         });

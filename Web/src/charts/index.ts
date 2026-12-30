@@ -9,16 +9,26 @@ import { parts } from "./parts";
 import { html, inspection, svg } from "./marks";
 import { copyBlockInfo, prepareTable } from "../prose";
 import { prepareTableData, researchTable } from "./researchTable";
+import { colorScope, defaultPalette } from "./palettes";
 import "./style.css";
 import "./researchTable.css";
 
-type Panel = {o:Options; sheet:Sheet; model?:Plot};
+type Panel = {o:Options; sheet:Sheet; model?:Plot; colorCount?:number};
 type Extension = typeof import("./extensions").extension;
 const extras = new Set(["heatmap","confusion","histogram","box","paired","timeline"]);
 const sector = (p:Panel) => p.o.type==="pie" || p.o.type==="donut";
 
+function panelColors(container:HTMLElement, p:Panel) {
+  const m = p.model;
+  const byRow = !!m && m.series.length===1 && (p.o.type==="bar" || p.o.type==="column");
+  const count = !m ? 2 : byRow || sector(p) ? m.labels.length :
+    p.colorCount ?? Math.max(...m.series.map(s=>s.color+1));
+  colorScope(container,count,byRow);
+}
+
 async function drawPanel(container:HTMLElement, p:Panel, width:number, pdf:boolean, shared:boolean, extra?:Extension, peer?:Plot) {
   const {o,model}=p;
+  panelColors(container,p);
   if (!model) {
     if (!extra) throw Error("扩展图形模块未载入。");
     await extra(container,o,p.sheet,width,pdf);
@@ -49,6 +59,9 @@ async function alignPanels(options:Options,panels:Panel[]) {
       size:o.size,minimum:m?.sizes?.min.value,maximum:m?.sizes?.max.value};
   })});
   const sizes = panels.map(p=>p.model?.sizes && {...p.model.sizes});
+  // A colour shared across scatter panels must be sampled at the same
+  // position even when one panel omits a group or prints on another page.
+  const scatterCount = Math.max(0,...plan.colors.flat()) + 1;
   for (const [i,a,b] of plan.scales) {
     const target = panels[i].model!.sizes!;
     target.min = sizes[a]!.min;
@@ -57,6 +70,7 @@ async function alignPanels(options:Options,panels:Panel[]) {
   panels.forEach(({model:m},i)=>{
     if (!m) return;
     if (plan.colors[i]?.length) {
+      panels[i].colorCount = scatterCount;
       m.series.forEach((s,j)=>s.color=plan.colors[i][j]);
       m.series.sort((a,b)=>a.color-b.color);
     }
@@ -72,6 +86,7 @@ async function draw(figure:HTMLElement, panels:Panel[], o:Options, width:number,
   else {
     if (o.title) figure.append(html("div","sp-chart-title",o.title));
     if (shared) {
+      panelColors(figure,panels[0]);
       const keys=legend(panels[0].model!);
       if (keys.childElementCount) figure.append(keys);
     }
@@ -113,6 +128,8 @@ function problem(el:HTMLElement,error:unknown) {
 
 async function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean, shared:boolean,
                extra?:Extension, changed?:()=>void) {
+  // Apply to every physical figure, including continuation rows on paper.
+  figure.dataset.palette = o.palette ?? defaultPalette;
   let last=-1;
   const resize=async ()=>{
     const width=figure.clientWidth;

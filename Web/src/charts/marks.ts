@@ -19,6 +19,7 @@ export function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<
 }
 
 export const color = (s: number) => `var(--series-${s})`;
+export const lineColor = (s: number) => `var(--trace-${s}, ${color(s)})`;
 export const px = (v: number) => Math.round(v * 100) / 100;
 export function label(x: number, y: number, text: string, anchor = "middle", cls = "") {
   const el = svg("text", {x: px(x), y: px(y), "text-anchor": anchor, class: cls});
@@ -28,7 +29,7 @@ export function label(x: number, y: number, text: string, anchor = "middle", cls
 
 export function swatch(i: number, line?: LineStyle) {
   const mark = html("span", line ? "sp-key line " + line : "sp-key");
-  mark.style.color = color(i);
+  mark.style.color = line ? lineColor(i) : color(i);
   return mark;
 }
 
@@ -117,8 +118,10 @@ export function inspection(host: HTMLElement, canvas: SVGSVGElement, model: Insp
       const formatted = key ? formatCell(o,key,value,source) : value;
       const text = value === undefined ? "未记录" : value === null ? (formatted === "N/A" ? "N/A (null)" : "—") : value === "N/A" ? "N/A" :
         formatted && formatted !== value ? formatted + "  (" + value + ")" : value;
-      row.append(o.type==="scatter" ? pointKey(color) : swatch(round ? i : color),
-        html("span", "", name), html("b", "", text));
+      const byRow = series.length===1 && (o.type==="bar" || o.type==="column");
+      const keyMark = o.type==="scatter" ? pointKey(color) : swatch(round || byRow ? i : color);
+      if (o.type==="line" || o.type==="area") keyMark.style.color = lineColor(color);
+      row.append(keyMark, html("span", "", name), html("b", "", text));
       popup.append(row);
       const bounds = intervals?.[i];
       if (bounds && o.interval) {
