@@ -10,7 +10,7 @@ python3 scripts/sunpig_graphics.py build trainer_state.json --spec plan.json --o
 python3 scripts/sunpig_graphics.py verify trainer_state.json --spec plan.json --output report/data/train.json --markdown report/Report.md
 ~~~
 
-`inspect` 只列字段及非敏感统计。`build` 先检查数据和图表参数，再创建快照、读回比对，在标准输出给出完整围栏。相同内容可以复用。已有文件内容不同则保留文件并报错。`verify` 从输入和配置重新计算，比较规范化快照字节，带 `--markdown` 时还检查对应围栏是否原样存在。手工改过的围栏可单独核对，省去该参数。
+`inspect` 只列字段及非敏感统计。`build` 先检查数据和图表参数，再创建快照、读回比对，在标准输出给出完整围栏。相同内容可以复用。已有文件内容不同则保留文件并报错。`verify` 从输入和配置重新计算，比较规范化快照字节，带 `--markdown` 时还核对完整围栏。
 
 `--base` 指定 Markdown 所在目录。省略时默认使用快照目录，核对已有 Markdown 时默认使用该文档目录。快照放在该目录或普通子目录内，围栏只使用相对路径。每份快照最多 4 MiB、5 万行、256 列、25 万个单元格，完整表格限 32 列和 2 万个单元格。超限时按实验分组或目标列拆分，保留原始记录。
 
@@ -45,6 +45,14 @@ CSV 和 TSV 的第一行为表头。JSON 支持单个汇总对象、对象数组
 - 如果项目明确约定分母为零时指标无定义，可用 `"formats":{"rate":{"undefinedWhenZero":"count"}}`。当 `count` 为零且 `rate` 为 `null` 时，表格与提示显示 `N/A`，快照与原始 TSV 仍保留 `null`。存在实测数值时会报告冲突。
 - `units` 记录源数据单位。配置 `format: percent` 和 `format: pp` 都接受比例值，显示时乘 100。例如 0.034 显示为 3.4% 或 3.4 pp。已按百分数存储的 3.4 可用 `format: number` 搭配 `unit: "%"`。
 - 一份快照使用 `chart` 指定单个图形，或用 `charts` 数组指定多张图。数据整理与图形选择分开。修改图型后保留同样的筛选和统计口径。
+
+## 换色与核验
+
+单击目标图，在「编辑代码」旁选「配色」。也可在对应围栏顶层写一次 `palette: blue-pink`（蓝粉渐变）或 `palette: sea-salt-coral`（默认海盐珊瑚）。所有子图共用这一项，`panels` 的各项和独立的 `chart table` 均不接受配色。蓝粉渐变按系列数取色，单系列柱形和条形按原分类顺序取色。包含正负值的热力图用粉色表示负值、蓝色表示正值，零值用中性色。
+
+改现有配置时保留引号、缩进、注释及同名的列、筛选和字面文本。裸 CSV、TSV、Markdown 表格或 JSON 数组先整体放入 `data: |2-`，每行前加两个空格，原文保留末尾换行时用 `|2+`。在同级添加 `palette`，核对其余内容与原文一致。旧稿的 `auto`、`original`、`academic`、`morandi`、`morandi-vivid`、`google` 均按海盐珊瑚显示，阅读时保留源码。新计划只用现行两种名称。
+
+计划中把 `"palette":"blue-pink"` 或 `"palette":"sea-salt-coral"` 写入 `chart` 或 `charts` 中的目标图。对脚本生成的围栏，`verify --markdown` 按实际配色核对，允许配色行位置和引号不同，其他内容仍逐字比对。省略配色等同海盐珊瑚。若只提示配色与计划不同，保留快照和作者的选择，在授权范围内只同步对应图的配色再复验。仅对快照执行 `verify` 无法确认文稿配色。
 
 ## 在正文中引用图表
 

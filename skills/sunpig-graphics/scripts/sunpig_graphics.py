@@ -583,7 +583,9 @@ def dimensions(o, rows, fields):
 
 BASE_CHART = ("type title x y series where names xLabel yLabel xScale xRange xFormat xDigits "
               "scale range format digits unit values order details interval markers lines stacked size phases")
-CHART = BASE_CHART + " caption view columns formats groups panels sharedLegend"
+CHART = BASE_CHART + " caption view columns formats groups panels sharedLegend palette"
+PALETTES = ("sea-salt-coral", "blue-pink")
+RETIRED_PALETTES = ("auto", "morandi", "morandi-vivid", "google", "original", "academic")
 KINDS = EXTENDED | set("line area scatter pie donut column bar interval table".split())
 
 
@@ -628,6 +630,9 @@ def chart(o, rows, selected, ref, units):
     view = o.get("view", "table" if kind == "table" else "chart")
     require(kind in KINDS and view in {"table", "chart", "both"} and (kind != "table" or view == "table"),
             "请核对图形类型与 view。")
+    if "palette" in o:
+        require(kind != "table" and o["palette"] in PALETTES,
+                "palette 只用于图形，可选 " + "、".join(PALETTES) + "。")
     # Only the parent block can carry a caption. A combined chart and table
     # has one figure caption; a separately referenced table needs its own block.
     if "caption" in o:
@@ -662,6 +667,8 @@ def chart(o, rows, selected, ref, units):
     column_modes = {}
     plotted = {}
     for panel in o.get("panels", [{}]):
+        require(not isinstance(panel, dict) or "palette" not in panel,
+                "子图共用配色，请将 palette 写在父图顶层。")
         checked_keys(panel, BASE_CHART)
         child = {**o, **panel}
         child["names"] = {**o.get("names", {}), **panel.get("names", {})}
@@ -750,6 +757,20 @@ def fenced_blocks(text):
             start = i
 
 
+def block_signature(block):
+    # The editor inserts a plain palette at the top. The generator emits a
+    # quoted scalar in plan order. Compare its ID and keep every other byte.
+    lines = block.split("\n")
+    indices = [i for i, line in enumerate(lines) if line.startswith("palette: ")]
+    if len(indices) == 1 and not lines[0].endswith("chart table"):
+        match = re.fullmatch(r"""palette: (["']?)([a-z-]+)\1""", lines[indices[0]])
+        if match and match[2] in PALETTES + RETIRED_PALETTES:
+            lines.pop(indices[0])
+            # Legacy IDs are read-only aliases in existing Markdown, never plan choices.
+            return "\n".join(lines), match[2] if match[2] in PALETTES else PALETTES[0]
+    return block, PALETTES[0]
+
+
 def prepare(args):
     spec = parse(args.spec.read_text(encoding="utf-8-sig"))
     checked_keys(spec, "source path select where constants rowId groupBy units derive chart charts", "source select")
@@ -802,8 +823,14 @@ def prepare(args):
             "回读结果与源数据或处理口径不符。已保留原文件，请检查差异或另选快照名称。")
     if args.markdown:
         text = args.markdown.read_text(encoding="utf-8-sig")
-        require(not (Counter(blocks) - Counter(fenced_blocks(text))),
-                "Markdown 中缺少对应的完整 chart 块，或配置已变化。")
+        expected = Counter(map(block_signature, blocks))
+        present = Counter(map(block_signature, fenced_blocks(text)))
+        if expected - present:
+            def without_palette(counts):
+                return Counter(body for body, _ in counts.elements())
+            if not (without_palette(expected) - without_palette(present)):
+                raise Issue("快照与数据配置一致，图表配色与计划不同。请将计划中的 palette 与文稿对齐后再核验。")
+            raise Issue("Markdown 中缺少对应的完整 chart 块，或配置已变化。")
     return "\n\n".join(blocks) if args.action == "build" else dump(
         {"verified": True, "records": len(raw), "matched": matched, "rows": len(rows), "charts": len(charts)})
 

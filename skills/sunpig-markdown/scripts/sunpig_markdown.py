@@ -13,7 +13,9 @@ from urllib.parse import unquote
 KINDS = set("line scatter column bar pie donut table interval area heatmap confusion histogram box paired timeline".split())
 KEYS = set(("type data source title caption xLabel yLabel x series path unit size columns y details names where "
             "digits xDigits xFormat values sharedLegend stacked xScale scale format view order interval phases "
-            "formats groups lines markers panels range xRange").split())
+            "formats groups lines markers panels range xRange palette").split())
+PALETTES = ("sea-salt-coral", "blue-pink")
+RETIRED_PALETTES = ("auto", "morandi", "morandi-vivid", "google", "original", "academic")
 FENCE = re.compile(r"^ {0,3}(\x60{3,}|~{3,})(.*)$")
 HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)")
 TAG = re.compile(r"\{#((?:fig|tbl|sec):[\w.-]{1,112})\}\s*$")
@@ -50,13 +52,67 @@ def prose(text):
     return re.sub(r"\\\(.*?\\\)|(?<!\$)\$(?=[^\s$])[^$\n]*?(?<!\s)\$(?![\d$])", " ", visible)
 
 
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError
+    return fields
+
+
+def panel_palette(panels):
+    """Check only direct panel keys. A filter or column can also be called palette."""
+    if isinstance(panels, list):
+        return any(isinstance(p, dict) and "palette" in p for p in panels)
+    if not isinstance(panels, str):
+        return False
+
+    def flow(text):
+        # A compact array of maps or a single map after a list dash.
+        # Skip quoted text, comments and nested where/names mappings.
+        level = 0
+        target = 2 if text.startswith("[") else 1
+        tokens = (r'''(?<=[{,])\s*(?P<key>palette|"palette"|'palette')\s*:'''
+                  r'''|"(?:\\.|[^"\\])*"|'(?:''|[^'])*'|#[^\n]*|[\[\]{}]''')
+        for m in re.finditer(tokens, text):
+            if m[0] in ("[", "{"):
+                level += 1
+            elif m[0] in ("]", "}"):
+                level -= 1
+            elif level == target and m["key"]:
+                return True
+        return False
+
+    if panels.lstrip().startswith("["):
+        return flow(panels.lstrip())
+    # Only the first mapping level after each dash can set a panel option.
+    dash = key = None
+    for line in panels.splitlines():
+        item = line.lstrip(" ")
+        indent = len(line) - len(item)
+        if not item or item.startswith("#"):
+            continue
+        if re.match(r"-(?:\s|$)", item) and dash in (None, indent):
+            dash = indent
+            item = item[1:].lstrip()
+            key = None
+            if not item or item.startswith("#"):
+                continue
+            indent = len(line) - len(item)
+        if dash is not None and key is None:
+            key = indent
+        if key == indent and (re.match(r"""(?:palette|'palette'|"palette")\s*:""", item)
+                              or (item.startswith("{") and flow(item))):
+            return True
+    return False
+
+
 def simple_config(body):
     """Parse only the outer keys we need. Leave arbitrary YAML to SunPig."""
     text = body.lstrip()
     if text.startswith("{"):
         try:
-            value = json.loads(text)
-        except (ValueError, RecursionError):
+            value = json.loads(text, object_pairs_hook=unique_fields, parse_int=str)
+        except (json.JSONDecodeError, RecursionError):
             return None
         return value if isinstance(value, dict) else None
     if not re.match(r"[a-zA-Z]\w*:\s", text):
@@ -64,8 +120,13 @@ def simple_config(body):
     first = next(s for s in body.splitlines() if s.strip())
     indent = len(first) - len(first.lstrip(" "))
     values = {}
+    in_panels, children = False, []
     for line in body.splitlines():
-        if not line.strip() or line.lstrip().startswith("#") or line.startswith(" " * (indent + 1)):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith(" " * (indent + 1)) or (in_panels and re.match(r"-(?:\s|$)", line[indent:])):
+            if in_panels:
+                children.append(line[indent:])
             continue
         key = re.fullmatch(r"([a-zA-Z]\w*):(?:[ \t]+(.*))?", line[indent:])
         if not key:
@@ -73,7 +134,8 @@ def simple_config(body):
         k, raw = key[1], (key[2] or "").strip()
         if k in values:
             raise ValueError
-        if k not in {"source", "type", "caption", "view"}:
+        in_panels = k == "panels"
+        if k not in {"source", "type", "caption", "view", "palette"}:
             values[k] = raw
             continue
         if not raw or raw[0] in "|>&*![":
@@ -91,8 +153,10 @@ def simple_config(body):
                 return None
             value = quoted[1].replace("''", "'")
         else:
-            value = re.split(r"\s+#", raw, 1)[0]
+            value = re.split(r"\s+#", raw, maxsplit=1)[0]
         values[k] = value
+    if children:
+        values["panels"] = "\n".join([values["panels"], *children])
     return values
 
 
@@ -199,7 +263,7 @@ class Preflight:
         try:
             o = simple_config(body)
         except ValueError:
-            self.report(n, "chart-key", "顶层配置中有重复字段。")
+            self.report(n, "chart-key", "图表配置中有重复字段。")
             return
         if o is None:
             self.report(n, "chart-review", "复杂配置需在 SunPig 检查类型、路径及图注。", True)
@@ -222,6 +286,14 @@ class Preflight:
         if o.get("view", "table" if kind == "table" else "chart") not in (
                 ("table",) if kind == "table" else ("chart", "table", "both")):
             self.report(n, "chart-view", "请检查图表的 view 选项。")
+        if panel_palette(o.get("panels")):
+            self.report(n, "chart-palette", "子图共用配色，请将 palette 写在父图顶层。")
+        if kind == "table" and "palette" in o:
+            self.report(n, "chart-palette", "独立表格不使用配色，请移除 palette。")
+        elif o.get("palette") in RETIRED_PALETTES:
+            self.report(n, "chart-palette", "旧版配色已移除，此图将使用海盐珊瑚。", True)
+        elif "palette" in o and o["palette"] not in PALETTES:
+            self.report(n, "chart-palette", "palette 只用于图形，可选 " + "、".join(PALETTES) + "。")
         if isinstance(o.get("caption"), str):
             self.caption(n, o["caption"], "tbl" if kind == "table" or o.get("view") == "table" else "fig")
 
@@ -361,10 +433,10 @@ def preset(style, name, options):
     academic = style == "academic"
     paper = {"A4": (210, 297), "A3": (297, 420), "Letter": (215.9, 279.4)}
     sides = ("top", "bottom", "left", "right")
-    defaults = dict(zip(sides, (23, 22, 30, 30) if academic else (18, 18, 18, 18)))
+    defaults = dict.fromkeys(sides, 30 if academic else 18)
     layout = dict(paper="A4", landscape=False, margins=defaults, pageNumber="automatic",
-                  hideFirst=False, chapterLevel=0, contentsLevel=0, cover=False, english="", chinese="",
-                  points=11 if academic else 10.5, leading=0, headingScale=1, paragraphBefore=0,
+                  hideFirst=False, chapterLevel=0, contentsLevel=3 if academic else 0, cover=academic,
+                  english="", chinese="", points=12 if academic else 10.5, leading=0, headingScale=1, paragraphBefore=0,
                   paragraphAfter=0 if academic else 10.5, indent=academic, justify=academic,
                   compactTable=False, compress=False)
     if not name.strip() or len(name) > 48 or any(not c.isprintable() for c in name):
