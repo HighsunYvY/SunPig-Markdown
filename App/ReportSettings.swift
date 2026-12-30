@@ -55,7 +55,43 @@ struct ReportFormat: Codable, Equatable {
     var indent: Bool
     var justify: Bool
     var compactTable = false
+    // The legacy boolean remains readable by earlier presets.
     var compress = false
+    var imagePPI: Int?
+    var strategy: LayoutStrategy?
+    var minimumLines: Int?
+    var paragraphLines: Int {
+        get { minimumLines ?? 0 }
+        set { minimumLines = newValue == 0 ? nil : newValue }
+    }
+    var autoLandscape, pageNotes, floatFigures, balancePages: Bool?
+    var pagination: LayoutStrategy {
+        get { strategy ?? .balanced }
+        set { strategy = newValue }
+    }
+    var horizontalPages: Bool {
+        get { autoLandscape ?? true }
+        set { autoLandscape = newValue }
+    }
+    var bottomNotes: Bool {
+        get { pageNotes ?? (style == .academic) }
+        set { pageNotes = newValue }
+    }
+    var floating: Bool {
+        get { floatFigures ?? true }
+        set { floatFigures = newValue }
+    }
+    var balancing: Bool {
+        get { balancePages ?? true }
+        set { balancePages = newValue }
+    }
+    var quality: Int {
+        get { compress ? (imagePPI ?? 192) : 0 }
+        set {
+            compress = newValue > 0
+            imagePPI = newValue == 0 || newValue == 192 ? nil : newValue
+        }
+    }
 
     init(_ style: PDFStyle) {
         self.style = style
@@ -84,7 +120,8 @@ struct ReportFormat: Codable, Equatable {
     }
 
     var valid: Bool {
-        margins.values.allSatisfy { (6...60).contains($0) } && widthMM >= 90 && heightMM >= 90
+        [0, 2, 3].contains(paragraphLines) && [0, 150, 192, 300].contains(quality)
+            && margins.values.allSatisfy { (6...60).contains($0) } && widthMM >= 90 && heightMM >= 90
             && (0...2).contains(chapterLevel) && (0...4).contains(contentsLevel) && (8...18).contains(points)
             && (leading == 0 || (1.2...2.5).contains(leading)) && (0.8...1.5).contains(headingScale)
             && (0...32).contains(paragraphBefore) && (0...32).contains(paragraphAfter) && Self.validFont(english)

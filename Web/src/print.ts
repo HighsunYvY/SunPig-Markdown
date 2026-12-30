@@ -1,6 +1,7 @@
 import { checkCharts, disposeCharts, showCharts } from "./charts/bridge";
 import { styleArticle, type PDFLayout } from "./layout";
 import { pages } from "./pagination";
+import { paper, prepareFlow, setChartPaper } from "./printFlow";
 import { headings, prepareAcademic } from "./pdfStyle";
 import { prepareProse } from "./prose";
 import { pageBreak, prepareContents, resolveLabels } from "./references";
@@ -50,17 +51,20 @@ async function frontMatter(article: HTMLElement, layout: PDFLayout) {
     }
 }
 
-async function images(article: HTMLElement, compress: boolean) {
+async function prepareMedia(article: HTMLElement, layout: PDFLayout) {
   const list = Array.from(article.querySelectorAll("img"));
   await Promise.all(list.map(img => img.decode().catch(() => null)));
-  if (!compress) return;
+  prepareFlow(article,paper(layout,article.getBoundingClientRect().width));
+  const ppi=layout.format?.compress ? layout.format.imagePPI ?? 192 : 0;
+  if (!ppi) return;
   // Restrict downsampling to bitmap assets with substantial headroom. Lock
   // the displayed width first, so resolution alone never moves a page break.
   const sizes = list.map(img => img.getBoundingClientRect().width);
   for (let i = 0; i < list.length; i++) {
     const img = list[i],
       w = sizes[i],
-      needed = Math.ceil(w * 2);
+      target = ppi === 300 && /\.png$/i.test(img.src) ? 450 : ppi,
+      needed = Math.min(16384, Math.ceil(w * target / 96));
     if (
       !img.isConnected ||
       !img.src.startsWith("sunpig-asset://local/") ||
@@ -90,7 +94,7 @@ export async function renderPrint(
   disposeCharts(article);
   styleArticle(article, layout, true);
   article.dataset.design = layout.style;
-  article.dataset.graphHeight = String(Math.floor((layout.heightMM * 96) / 25.4) - 4);
+  setChartPaper(article,layout);
   article.innerHTML = html;
   await prepareProse(article);
   if (!active()) return;
@@ -106,7 +110,7 @@ export async function renderPrint(
   void article.offsetHeight;
   await document.fonts.ready;
   if (!active()) return;
-  await images(article, !!layout.format?.compress);
+  await prepareMedia(article,layout);
   if (!active()) return;
   void article.offsetHeight;
   await document.fonts.ready;

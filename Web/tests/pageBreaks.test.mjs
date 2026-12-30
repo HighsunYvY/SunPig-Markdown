@@ -10,7 +10,7 @@ import { ChangeSet, Text } from "@codemirror/state";
 import { parser } from "@lezer/markdown";
 import { ChartSources } from "../src/charts/bridge.ts";
 import { filterSheet, parseOptions, readSheet } from "../src/charts/data.ts";
-import { size } from "../src/pageBreaks.ts";
+import { equationRows, size } from "../src/pageBreaks.ts";
 
 // Independent reference solver for differential tests. Never loaded by the app.
 // Printed folios are independent of physical indices used for range export,
@@ -550,11 +550,12 @@ test("Swift reuses only sheets with matching content, relative geometry and styl
   assert.deepEqual(native([next,{...next,style:2}].map(change=>"sheets:"+JSON.stringify({previous,next:change}))),[[1],[]]);
 });
 
+const block=(top,bottom,props={})=>({band:{top,bottom},kind:"p",line:top+1,manual:false,keepNext:false,
+    movable:true,plain:true,blocked:false,multiline:false,...props});
+
 test("desktop layout protocol handles page constraints, math, figures, statistics and academic numbering", {skip:process.platform!=="darwin"}, ()=>{
   const requests=[];
   function send(key,payload) {requests.push(key+":"+JSON.stringify(payload));}
-  const block=(top,bottom,props={})=>({band:{top,bottom},kind:"p",line:top+1,manual:false,keepNext:false,
-    movable:true,plain:true,blocked:false,multiline:false,...props});
   const pages={height:100,academic:true,placements:true,compact:false,pass:0,seen:[]};
   send("pages",{...pages,blocks:[block(0,54),block(56,78,{group:"a"}),block(80,112,{group:"a"})]});
   send("pages",{...pages,blocks:[block(0,162,{kind:"table",rows:Array.from({length:10},(_,i)=>({
@@ -608,6 +609,83 @@ test("desktop layout protocol handles page constraints, math, figures, statistic
   assert.equal(pinned.slices[1].top,62);
   assert.equal(JSON.parse(batch[0].result).ticks.length,6);
   assert.ok(batch[1].error);
+});
+
+test("academic layout evaluates independent moves and preserves figure order",()=>{
+  const fig=(top,bottom,props={})=>block(top,bottom,{kind:"figure",movable:false,plain:false,...props});
+  const pages=(blocks,placements=true)=>"pages:"+JSON.stringify({height:300,academic:true,placements,compact:false,pass:0,seen:[],blocks});
+  const [queue,ref,combo,elastic,pinned,table]=native([
+    pages([block(0,180),fig(190,330),fig(335,425),block(430,480)]),
+    pages([block(0,180),fig(190,330),block(335,385,{prose:"见图 3 测量结果"})]),
+    pages([block(0,180),fig(185,345),block(350,405),fig(410,590),block(595,655)]),
+    pages([block(0,80),block(95,155,{plain:false,flex:4}),fig(164,303)]),
+    pages([block(0,80),fig(85,200,{placement:"bottom"}),block(205,250,{blocked:true})],false),
+    pages([block(0,620,{kind:"table",tableLabel:"表 2（续）",rows:Array.from({length:12},(_,i)=>({
+      band:{top:20+50*i,bottom:70+50*i},line:i+2
+    }))})])
+  ]);
+  assert.deepEqual(queue.trials.map(([a])=>[a.index,a.through,a.target]),[[1,2,3]]);
+  assert.deepEqual(ref.trials,[]);
+  assert.deepEqual(combo.trials.map(t=>t.map(a=>a.index)),[[1],[3],[1,3]]);
+  assert.deepEqual(elastic.trials[0][0].gaps,[{index:0,amount:3}]);
+  assert.equal(pinned.moves[0].target,2);
+  assert.equal(table.slices.length,3);
+  for (const [i,s] of table.slices.entries()) {
+    assert.equal(s.header?.continuation,i ? "表 2（续）" : undefined);
+    assert.equal(s.footer,i<2 ? 20 : undefined);
+    assert.ok(s.bottom-s.top+(i?44:0)+(s.footer??0)<=300);
+  }
+});
+
+test("mixed paper sizes reserve notes on the page containing their first reference",()=>{
+  const pages=(blocks,options={})=>"pages:"+JSON.stringify({height:300,academic:true,placements:true,
+    compact:false,pass:0,seen:[],blocks,...options});
+  const prose=[block(0,150),block(156,272),block(280,386)];
+  const wide=block(156,588,{kind:"table",manual:true,plain:false,limit:190,tableLabel:"表 1（续）",
+    rows:Array.from({length:10},(_,i)=>({band:{top:188+40*i,bottom:228+40*i},line:i+2}))});
+  const float=[block(0,180),block(190,365,{kind:"figure",plain:false,movable:false}),block(374,430)];
+  const [mixed,notes,disabled,reference,balanced,compact]=native([
+    pages([prose[0],wide,block(590,790,{manual:true})]),
+    pages(prose,{notes:[{y:215,height:38},{y:252,height:23}]}),
+    pages(float,{floatFigures:false}),
+    pages([...float.slice(0,2),{...float[2],prose:"从图中可以判断实验结果。"}]),
+    pages([prose[0],block(165,261,{flex:4,plain:false}),block(270,438)],{balancePages:true}),
+    pages([prose[0],block(165,261,{flex:4,plain:false}),block(270,438)],{balancePages:true,strategy:"compact"})
+  ]);
+  assert.equal(mixed.slices[0].limit,undefined);
+  assert.equal(mixed.slices.at(-1).limit,undefined);
+  assert.ok(mixed.slices.length>=5);
+  for (const s of mixed.slices.slice(1,-1)) {
+    assert.equal(s.limit,190);
+    assert.ok(size(s)+(s.header ? 56 : 0)+(s.footer??0)<=190);
+  }
+  assert.deepEqual(notes.slices.map(s=>[s.top,s.reserve??0]),[[0,0],[156,61]]);
+  assert.deepEqual(disabled.trials,[]);
+  assert.deepEqual(reference.trials,[]);
+  assert.ok(balanced.stretch.some(s=>s.amount<0));
+  assert.deepEqual(compact.stretch,[]);
+});
+
+test("equation rows balance measured bases without splitting a fraction",()=>{
+  assert.deepEqual(equationRows([30,30,30,30],[],95),[2,4]);
+  assert.deepEqual(equationRows([30,30,30,30,30],[false,true],95),[2,5]);
+  assert.deepEqual(equationRows([140,15],[],95),[]);
+});
+
+test("equation overrides and label size limits survive layout negotiation",()=>{
+  const equation=(source,explicitOnly=false)=>"equation:"+JSON.stringify({source,room:120,size:240,height:400,extra:2,zoom:1,explicitOnly});
+  const media={width:180,height:100,extra:0,zoom:1,room:96,plot:true,fixed:false};
+  const [forced,protectedRows,preferred,images]=native([
+    equation(String.raw`\begin{aligned}a&=1\displaybreak[4]\\b&=2\end{aligned}`,true),
+    equation(String.raw`\begin{aligned}a&=1\\b&=2\\*c&=3\\d&=4\end{aligned}`),
+    equation(String.raw`\begin{aligned}a&=1\\b&=2\displaybreak[2]\\c&=3\\d&=4\\e&=5\end{aligned}`),
+    "media:"+JSON.stringify([{...media,minimumScale:0.97},{...media,minimumScale:0.93}])
+  ]);
+  assert.equal(forced.parts.cuts.length,1);
+  assert.equal(protectedRows.parts,undefined);
+  assert.deepEqual(preferred.parts.preferred,[0]);
+  assert.equal(images[0],null);
+  assert.equal(images[1].height,94);
 });
 
 test("document analysis preserves UTF-16 positions, fold ends, captions and groups",()=>{
@@ -822,10 +900,11 @@ test("native suggestions, YAML ranges and chart labels preserve Unicode boundari
     "suggestions:"+JSON.stringify({kind:"insert",headings:[{id:"h",title:"A [B]"}]}),
     "suggestions:"+JSON.stringify({kind:"image",labels:["a b(x)#.png"]}),
     "frontSpan:"+JSON.stringify("---\ntitle: 📚\n---\n正文"),
-    "wrap:"+JSON.stringify({row:1,room:10,items:[{text:"👩‍💻图",width:20,prefixes:[10,10,10,20]}]})
+    "wrap:"+JSON.stringify({row:1,room:10,items:[{text:"👩‍💻图",width:20,prefixes:[10,10,10,20]},
+      {text:"组12",width:14,prefixes:[6,10,14]}]})
   ]);
   assert.equal(links[0].apply,"[A \\[B\\]](#h)");
   assert.equal(files[0].apply,"a%20b%28x%29%23.png");
   assert.equal(header.after,"---\ntitle: 📚\n---".length);
-  assert.deepEqual(wrapped,[{line:"👩‍💻",rest:"图"}]);
+  assert.deepEqual(wrapped,[{line:"👩‍💻",rest:"图"},{line:"组",rest:"12"}]);
 });

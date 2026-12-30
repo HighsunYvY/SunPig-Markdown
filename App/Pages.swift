@@ -22,13 +22,17 @@ struct PagePlan: Decodable {
     }
     struct Band: Decodable, Equatable {
         let top, bottom: CGFloat
+        var continuation: String? = nil
         var height: CGFloat { bottom - top }
+        var reserved: CGFloat { height + (continuation == nil ? 0 : 24) }
     }
     struct Slice: Decodable {
         enum Kind: String, Decodable { case cover, abstract, contents, body }
         let top, bottom: CGFloat
         let line: Int
         let header: Band?
+        let footer, limit, reserve: CGFloat?
+        let notes: [Band]?
         let kind: Kind?
         let label: String?
     }
@@ -47,6 +51,10 @@ struct PagePlan: Decodable {
         let point: CGPoint
     }
 
+    struct Quality: Decodable {
+        let bodyPages, utilization, widePages, footnotes: Int
+    }
+    let quality: Quality
     let request: Int
     let width: CGFloat
     let documentTitle, documentAuthor: String?
@@ -54,6 +62,7 @@ struct PagePlan: Decodable {
     let anchors: [SourceAnchor]
     let links: [Link]
     struct Target: Decodable {
+        let offset: CGFloat?
         let id: String
         let y: CGFloat
     }
@@ -66,19 +75,20 @@ struct PagePlan: Decodable {
 
     // Headings and inline targets arrive in vertical order. Repeated table
     // headers shift both kinds of destination by the same amount.
-    private func destination(at y: CGFloat, in body: CGRect, page: inout Int) -> CGPoint {
+    private func destination(at y: CGFloat, in format: ReportFormat, page: inout Int, explicit: CGFloat? = nil) -> CGPoint {
         while page + 1 < slices.count && y.rounded() >= slices[page + 1].top { page += 1 }
         let slice = slices[page]
-        let offset = max(0, y - slice.top + (slice.header?.height ?? 0))
-        return CGPoint(x: 0, y: body.maxY - offset * (body.width / width) + 12)
+        var sheet = format
+        if slice.limit != nil { sheet.landscape = true }
+        let offset = explicit ?? max(0, y - slice.top + (slice.header?.reserved ?? 0))
+        return CGPoint(x: 0, y: sheet.body.maxY - offset * (format.body.width / width) + 12)
     }
 
     func bookmarks(in format: ReportFormat) -> [Bookmark] {
         guard width > 0, !slices.isEmpty else { return [] }
-        let body = format.body
         var page = 0
         return sections.map { section in
-            let point = destination(at: section.y, in: body, page: &page)
+            let point = destination(at: section.y, in: format, page: &page)
             return Bookmark(section: section, page: page, point: point)
         }
     }
@@ -107,7 +117,7 @@ struct PagePlan: Decodable {
         return [kCGPDFOutlineChildren as String: children(of: 0)] as CFDictionary
     }
 
-    @MainActor private func capture(_ band: Band, in view: WKWebView) async throws -> Data {
+    @MainActor private func capture(_ band: Band, width: CGFloat, in view: WKWebView) async throws -> Data {
         try Task.checkCancellation()
         // A clip alone can leave invisible letters in a PDF's search layer.
         // Mask only adjacent blocks. A changed plan cancels this capture.
@@ -132,7 +142,7 @@ struct PagePlan: Decodable {
                             range: Range<Int>? = nil, progress: (Int, Int) -> Void) async throws -> Data {
         let format = settings.format
         var paper = format.media
-        let body = format.body
+        var body = format.body
         let document = settings.info
         let selection = range ?? slices.indices
         guard !selection.isEmpty, selection.lowerBound >= 0, selection.upperBound <= slices.count,
@@ -162,7 +172,7 @@ struct PagePlan: Decodable {
         // Quartz destination keys are internal. Footnotes and authors' labels
         // may contain Unicode, punctuation, and two-way references.
         for (i, target) in (targets ?? []).sorted(by: { $0.y < $1.y }).enumerated() {
-            let point = destination(at: target.y, in: body, page: &pageIndex)
+            let point = destination(at: target.y, in: format, page: &pageIndex, explicit: target.offset)
             guard selection.contains(pageIndex), !target.id.isEmpty, destinations["#" + target.id] == nil else { continue }
             let key = "anchor-\(i)"
             destinations["#" + target.id] = key
@@ -259,29 +269,55 @@ struct PagePlan: Decodable {
 
         for index in selection {
             let slice = slices[index]
+            var sheet = format
+            if slice.limit != nil { sheet.landscape = true }
+            paper = sheet.media
+            body = sheet.body
+            let captureWidth = body.width / scale
             let band = Band(top: slice.top, bottom: slice.bottom)
             let head = slice.header
-            let height = band.height + (head?.height ?? 0)
-            guard band.top >= 0, band.height > 0, height <= ceil(body.height / scale) else {
+            let height = band.height + (head?.reserved ?? 0)
+            guard band.top >= 0, band.height > 0, height + (slice.footer ?? 0) + (slice.reserve ?? 0) <= ceil(body.height / scale) else {
                 throw CocoaError(.fileWriteUnknown)
             }
             if let head, cachedHeader?.0 != head {
-                cachedHeader = (head, try await capture(head, in: view))
+                cachedHeader = (head, try await capture(head, width: captureWidth, in: view))
             }
-            let data = try await capture(band, in: view)
+            let data = try await capture(band, width: captureWidth, in: view)
+            var notes = [(Band,Data)]()
+            for note in slice.notes ?? [] {
+                notes.append((note,try await capture(note, width: captureWidth, in: view)))
+            }
             try autoreleasepool {
-                context.beginPDFPage(nil)
+                let box = Data(bytes: &paper, count: MemoryLayout<CGRect>.size)
+                context.beginPDFPage([kCGPDFContextMediaBox as String:box] as CFDictionary)
                 for (key, point) in pageTargets[index] ?? [] { context.addDestination(key as CFString, at: point) }
                 var top = body.maxY
                 if let head, let header = cachedHeader?.1 {
+                    if let title = head.continuation {
+                        draw(title, x: body.minX, baseline: top - 16 * scale, width: body.width, align: 0.5)
+                        top -= 24 * scale
+                    }
                     try paint(header, head, at: top)
                     top -= head.height * scale
                 }
                 try paint(data, band, at: top)
-                if academic && index + 1 < slices.count && slices[index + 1].header != nil {
+                if slice.footer != nil {
                     context.setFillColor(gray: 0.08, alpha: 1)
                     context.fill(CGRect(x: body.minX, y: body.maxY - height * scale,
                                         width: body.width, height: 0.8))
+                    draw("续下页", x: body.minX, baseline: body.maxY - (height + 16) * scale,
+                         width: body.width, align: 1)
+                }
+                if let reserve = slice.reserve {
+                    var edge = body.minY + reserve * scale
+                    let rule = CGRect(x:body.minX,y:edge-3,width:body.width*0.23,height:0.5)
+                    for (note, bytes) in notes {
+                        try paint(bytes,note,at:edge)
+                        edge -= note.height * scale
+                    }
+                    context.setFillColor(gray: 0.25, alpha: 1)
+                    context.fill(rule)
                 }
                 drawMargins(slice, index: index)
                 context.endPDFPage()
@@ -289,7 +325,7 @@ struct PagePlan: Decodable {
             progress(index - selection.lowerBound + 1, selection.count)
         }
         if !included.isEmpty {
-            CGPDFContextSetOutline(context, outline(included, firstPage: selection.lowerBound, paperWidth: paper.width))
+            CGPDFContextSetOutline(context, outline(included, firstPage: selection.lowerBound, paperWidth: format.media.width))
         }
         context.closePDF()
         return bytes as Data

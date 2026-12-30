@@ -65,7 +65,9 @@ final class PDFNavigation: NSObject, ObservableObject {
             first[item.section.line] = Location(line: item.section.line, page: item.page, point: item.point)
         }
         for anchor in plan.anchors {
-            let point = CGPoint(x: 0, y: body.maxY - anchor.offset * scale + 12)
+            var sheet = format
+            if plan.slices[anchor.page].limit != nil { sheet.landscape = true }
+            let point = CGPoint(x: 0, y: sheet.body.maxY - anchor.offset * scale + 12)
             let item = Location(line: anchor.line, page: anchor.page, point: point)
             visual[item.page, default: []].append(item)
             if first[item.line] == nil { first[item.line] = item }
@@ -194,13 +196,14 @@ struct PDFControls: View {
     @ObservedObject var navigation: PDFNavigation
     let count: Int
     let issues: [PDFIssue]
+    let quality: PagePlan.Quality?
     let tail: PagePlan.Tail?
     let compact: () -> Void
     let edit: (Int) -> Void
 
     var body: some View {
         HStack(spacing: 9) {
-            PDFIssues(issues: issues, edit: edit)
+            PDFIssues(issues: issues, quality: quality, edit: edit)
             if let tail {
                 Button(tail == .applied ? "还原段距" : "少一页", action: compact)
                     .help(tail == .applied ? "恢复标准段距" : "仅收紧末两页的段距，每处最多 1 px，保持字号和行高")

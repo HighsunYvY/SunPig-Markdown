@@ -17,6 +17,7 @@
 [data-mode=pdf] .pdf-wrap-math > .katex > .katex-html {
   display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;row-gap:.6em;
 }
+.pdf-equation-row {flex:0 0 100%;text-align:center;white-space:nowrap}
 /* Academic changes only the fresh PDF column, never the editing surface. */
 #reader[data-pdf=academic] .prose,
 [data-pdf=academic] :is(#reader,.print-body) .prose {
@@ -88,7 +89,9 @@
   border:0;text-align:center;vertical-align:middle;padding:1pt .35em;
 }
 [data-pdf=academic] .prose.sp-formatted.sp-tight table :is(th,td) {padding:.6pt .25em;line-height:1.25}
-[data-pdf=academic] .prose .pdf-tall-row td {vertical-align:top}
+.prose .pdf-tall-row td {vertical-align:top}
+.prose table tr.pdf-row-head td {border-bottom:0;padding-bottom:0}
+.prose table tr.pdf-row-tail td {border-top:0;padding-top:0}
 [data-pdf=academic] .prose th {font-weight:400;padding-block:2.4pt;border-bottom:.45pt solid var(--ink)}
 [data-pdf=academic] .prose table:has(th:nth-child(8)) :is(th,td) {font-size:9pt;padding-inline:.15em}
 
@@ -153,3 +156,11 @@
 }
 [data-pdf=academic] .sp-leader svg {display:block}
 [data-pdf=academic] .sp-contents-entry .sp-target-page {width:2.5em;flex:none;text-align:right;white-space:nowrap}
+
+.prose .pdf-page-note {
+  display:flow-root;box-sizing:border-box;margin:8px 0 0;padding:9px 0 2px;
+  font-size:9.5pt;line-height:1.38;color:inherit;
+}
+.prose .pdf-page-note ol {margin:0;padding-inline-start:2.1em}
+.prose .pdf-page-note li,.prose .pdf-page-note li p {margin:0;text-indent:0}
+.prose .pdf-page-note li p {line-height:inherit;font-size:inherit}

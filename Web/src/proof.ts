@@ -4,7 +4,7 @@ import { renderPrint, type LayoutPlan } from "./print";
 import { renderDocument } from "./render";
 import { markupKeys, preceding } from "./preview";
 import { compute } from "./layoutBridge";
-import { size, type Band, type PageAnchor } from "./pageBreaks";
+import { headerHeight, size, type Band, type PageAnchor } from "./pageBreaks";
 import "./proof.css";
 
 type Box = { element: HTMLElement; top: number; left: number; bottom: number; width: number };
@@ -72,7 +72,13 @@ function* clippedBoxes(boxes: Box[], band: Band) {
 export class Sheets {
   private strip = div("sp-proof-pages");
   private scale = 1;
-  private stride = 1;
+  private offsets = [0];
+  private pageTop(i:number) { return this.offsets[i] ?? 0; }
+  private pageAt(y:number) {
+    return Math.min(this.plan.slices.length-1, Math.max(0, preceding(this.offsets,v=>v<=y)));
+  }
+  private pageWidth(index:number) { return this.plan.slices[index].limit ? this.height : this.width; }
+  private pageHeight(index:number) { return this.plan.slices[index].limit ? this.width : this.height; }
   private viewportWidth = 0;
   private stripWidth = 0;
   private pinch?: { id: number; focus: ZoomFocus };
@@ -151,8 +157,8 @@ export class Sheets {
   }
   private focus(x: number, y: number, resize = false): ZoomFocus {
     const point = (resize ? this.readingTop() : this.reader.scrollTop) + y;
-    const page = this.singleIndex === undefined ? Math.floor(point / this.stride) : 0;
-    const within = point - page * this.stride;
+    const page = this.singleIndex === undefined ? this.pageAt(point) : this.singleIndex;
+    const within = point - (this.singleIndex===undefined ? this.pageTop(page) : 0);
     return {
       horizontal: this.horizontalFocus(x), page,
       gap: Math.min(within, sheetGap), offset: Math.max(0, within - sheetGap) / this.scale
@@ -168,7 +174,8 @@ export class Sheets {
   private fit(focus = this.focus(this.viewportWidth / 2, 0, true), x = this.reader.clientWidth / 2, y = 0) {
     const width = this.reader.clientWidth;
     const gutters = Math.min(30, width * 0.2);
-    const scale = this.zoom * Math.min(1.5, Math.max(1, width - gutters) / this.width);
+    const widest = this.plan.quality.widePages ? this.height : this.width;
+    const scale = this.zoom * Math.min(1.5, Math.max(1, width - gutters) / widest);
     // A taller window can reveal more pages without changing their scale.
     if (this.scale === scale && this.viewportWidth === width) {
       if (this.clipped) this.scrollTo(this.clipped.requested);
@@ -178,18 +185,19 @@ export class Sheets {
     // Keep the point under the gesture stationary. Only the paper scales,
     // so the gap above each sheet stays fixed. Resizing anchors the top edge.
     this.viewportWidth = width;
-    this.stripWidth = Math.max(width, this.width * scale + gutters);
+    this.stripWidth = Math.max(width, widest * scale + gutters);
     this.scale = scale;
-    this.stride = Math.ceil(scale * this.height) + sheetGap;
+    this.offsets=[0];
+    this.plan.slices.forEach((_,i)=>this.offsets.push(this.pageTop(i)+Math.ceil(scale*this.pageHeight(i))+sheetGap));
     this.strip.style.width = px(this.stripWidth);
     this.arrange();
     this.reader.scrollLeft = Math.round(this.stripWidth / 2 + focus.horizontal * this.width * scale - x);
-    this.scrollTo(focus.page * this.stride + focus.gap + focus.offset * scale - y);
+    this.scrollTo((this.singleIndex===undefined ? this.pageTop(focus.page) : 0) + focus.gap + focus.offset * scale - y);
     this.draw();
   }
   private arrange() {
-    const count = this.singleIndex === undefined ? this.plan.slices.length : 1;
-    this.strip.style.height = px(this.stride * count + sheetGap);
+    const i=this.singleIndex;
+    this.strip.style.height=px((i===undefined ? this.offsets.at(-1)! : this.pageTop(i+1)-this.pageTop(i))+sheetGap);
     for (const [i, sheet] of this.buffer) this.place(sheet, i);
   }
   // Keep the full plan and page labels even when only one sheet is mounted.
@@ -201,21 +209,21 @@ export class Sheets {
     this.moveToPage(page);
   }
   private place(sheet: HTMLElement, index: number) {
-    sheet.style.top = px((this.singleIndex === undefined ? index * this.stride : 0) + sheetGap);
-    sheet.style.left = px((this.stripWidth - this.width * this.scale) / 2);
+    sheet.style.top = px((this.singleIndex === undefined ? this.pageTop(index) : 0) + sheetGap);
+    sheet.style.left = px((this.stripWidth - this.pageWidth(index) * this.scale) / 2);
     sheet.style.transform = "scale(" + this.scale + ")";
   }
   private top(anchor: PageAnchor) {
-    return (anchor.page - (this.singleIndex ?? 0)) * this.stride + anchor.offset * this.scale;
+    return this.pageTop(anchor.page) - this.pageTop(this.singleIndex ?? 0) + anchor.offset * this.scale;
   }
   get currentPage() {
     if (this.singleIndex !== undefined) return this.singleIndex;
-    const y = this.readingTop() + Math.min(this.stride, this.reader.clientHeight) / 2;
-    return Math.min(this.plan.slices.length - 1, Math.floor(y / this.stride));
+    const top=this.readingTop();
+    return this.pageAt(top+Math.min(this.pageHeight(this.pageAt(top))*this.scale,this.reader.clientHeight)/2);
   }
   moveToPage(index: number) {
-    if (this.singleIndex !== undefined) this.singleIndex = index;
-    this.scrollTo(this.singleIndex === undefined ? index * this.stride : 0);
+    if (this.singleIndex !== undefined) { this.singleIndex = index; this.arrange(); }
+    this.scrollTo(this.singleIndex === undefined ? this.pageTop(index) : 0);
     this.draw();
   }
   private location(line: number) {
@@ -225,7 +233,7 @@ export class Sheets {
   }
   move(line: number) {
     const anchor = this.location(line);
-    if (this.singleIndex !== undefined) this.singleIndex = anchor?.page ?? 0;
+    if (this.singleIndex !== undefined) { this.singleIndex = anchor?.page ?? 0; this.arrange(); }
     this.scrollTo(anchor ? this.top(anchor) : 0);
     // Mount the reading position even if WebKit defers the scroll event.
     this.draw();
@@ -237,7 +245,7 @@ export class Sheets {
     const i = preceding(this.plan.anchors, a => this.top(a) <= edge);
     return this.plan.anchors[i]?.line ?? 1;
   }
-  // WebKit coalesces scroll events itself. Do the constant-time range check
+  // WebKit coalesces scroll events itself. Do the range check
   // directly, even when an occluded window has suspended animation frames.
   private scroll = () => {
     if (this.clipped?.actual !== this.reader.scrollTop) this.clipped = undefined;
@@ -245,9 +253,9 @@ export class Sheets {
   };
   private draw() {
     const y = this.reader.scrollTop;
-    const start = this.singleIndex ?? Math.max(0, Math.floor(y / this.stride) - 1);
+    const start = this.singleIndex ?? Math.max(0, this.pageAt(y) - 1);
     const end = this.singleIndex === undefined
-      ? Math.min(this.plan.slices.length, Math.ceil((y + this.reader.clientHeight) / this.stride) + 1)
+      ? Math.min(this.plan.slices.length, this.pageAt(y + this.reader.clientHeight) + 2)
       : start + 1;
     if (start === this.visibleStart && end === this.visibleEnd) return;
     this.visibleStart = start;
@@ -273,7 +281,7 @@ export class Sheets {
         style.widthMM, data.width, data.slices.length === 1, (paper.cloneNode(false) as HTMLElement).outerHTML])),
       sheets:[...this.buffer.keys()].flatMap(index => {
         const slice = data.slices[index];
-        if (!slice) return [];
+        if (!slice || slice.notes?.length) return [];
         const bands = slice.header ? [slice.header, slice] : [slice];
         const boxes = bands.flatMap(band => Array.from(clippedBoxes(items, band), ({element, ...bounds}) => {
           const dynamic = element.matches("table,figure") || element.querySelector("img,svg,canvas,video,table");
@@ -299,8 +307,9 @@ export class Sheets {
     const slice = this.plan.slices[index];
     sheet.dataset.line = String(slice.line);
     sheet.setAttribute("aria-label", "第 " + (index + 1) + " 页");
-    sheet.style.width = px(this.width);
-    sheet.style.height = px(this.height);
+    const bodyWidth=this.plan.width+this.pageWidth(index)-this.width;
+    sheet.style.width = px(this.pageWidth(index));
+    sheet.style.height = px(this.pageHeight(index));
     this.place(sheet, index);
     const x = f.margins.left * unit,
       y = f.margins.top * unit;
@@ -309,7 +318,7 @@ export class Sheets {
       Object.assign(viewport.style, {
         left: px(x),
         top: px(top),
-        width: px(this.plan.width),
+        width: px(bodyWidth),
         height: px(size(band)),
       });
       const body = this.article.cloneNode(false) as HTMLElement;
@@ -331,14 +340,22 @@ export class Sheets {
       viewport.append(body);
       sheet.append(viewport);
     };
-    if (slice.header) clip(slice.header, y);
-    clip(slice, y + size(slice.header));
+    const head = headerHeight(slice.header);
+    if (slice.header) clip(slice.header, y + head - size(slice.header));
+    clip(slice, y + head);
+    if (slice.notes?.length) {
+      let edge=this.pageHeight(index)-f.margins.bottom*unit-(slice.reserve??0);
+      const line=div("sp-sheet-rule");
+      Object.assign(line.style,{position:"absolute",left:px(x),top:px(edge+4),width:px(bodyWidth*.23),borderTop:".5pt solid #444"});
+      for (const note of slice.notes) { clip(note,edge); edge+=size(note); }
+      sheet.append(line);
+    }
     if (slice.kind === "cover") return sheet;
     const running = (
       value: string,
       mid: number,
       alignment: "left" | "center" | "right",
-      width = this.plan.width,
+      width = bodyWidth,
       folio = false
     ) => {
       if (!value) return;
@@ -348,6 +365,14 @@ export class Sheets {
       text.textContent = value;
       sheet.append(text);
     };
+    if (slice.header?.continuation) running(slice.header.continuation,y+12,"center");
+    if (slice.footer) {
+      const bottom = y+head+size(slice);
+      running("续下页",bottom+11,"right");
+      const rule = div("sp-sheet-rule");
+      Object.assign(rule.style,{position:"absolute",left:px(x),top:px(bottom),width:px(bodyWidth),height:"0.8pt",background:"black"});
+      sheet.append(rule);
+    }
     const number =
       f.pageNumber !== "hidden" &&
       !(f.hideFirst && index === 0) &&
@@ -356,7 +381,7 @@ export class Sheets {
       f.pageNumber === "center" || (f.pageNumber === "automatic" && this.layout.style === "academic");
     const margin = f.margins.bottom * unit;
     const pt = unit * 25.4 / 72;
-    const foot = this.height - (slice.kind ? Math.min(16 * unit, margin * 16 / 30, margin - 11 * pt) + 4 * pt : margin / 2);
+    const foot = this.pageHeight(index) - (slice.kind ? Math.min(16 * unit, margin * 16 / 30, margin - 11 * pt) + 4 * pt : margin / 2);
     const header = this.layout.info?.header ?? "";
     const pageHeader = slice.kind ? header.trim() : header;
     if (!slice.kind) {
@@ -364,7 +389,7 @@ export class Sheets {
     } else if (pageHeader) {
       const rule = div("sp-sheet-rule");
       const ruleY = y - Math.min(8 * unit, Math.max(pt, y - 16 * pt));
-      Object.assign(rule.style, {position:"absolute", left:px(x), top:px(ruleY), width:px(this.plan.width),
+      Object.assign(rule.style, {position:"absolute", left:px(x), top:px(ruleY), width:px(bodyWidth),
         borderTop:".5pt solid black"});
       sheet.append(rule);
       running(pageHeader, ruleY - 9 * pt, "center");
@@ -373,9 +398,9 @@ export class Sheets {
       this.layout.info?.footer || "",
       foot,
       "left",
-      number ? (centered ? this.plan.width / 2 - 32 : this.plan.width - 74) : this.plan.width
+      number ? (centered ? bodyWidth / 2 - 32 : bodyWidth - 74) : bodyWidth
     );
-    if (number) running(slice.label ?? String(index + 1), foot, centered ? "center" : "right", this.plan.width, true);
+    if (number) running(slice.label ?? String(index + 1), foot, centered ? "center" : "right", bodyWidth, true);
     return sheet;
   }
   dispose() {

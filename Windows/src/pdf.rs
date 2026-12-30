@@ -147,7 +147,7 @@ fn outline(pdf: &mut Document, pages: &std::collections::BTreeMap<u32, ObjectId>
     Ok(())
 }
 
-fn finish(path: &Path, labels: &[String], title: &str, author: &str, headings: Vec<Heading>)
+fn finish(path: &Path, labels: &[String], title: &str, author: &str, headings: Vec<Heading>, rotated: Vec<u32>)
     -> Result<Vec<u8>, String>
 {
     let mut pdf = Document::load(path).map_err(|e| format!("无法读取打印结果。{e}"))?;
@@ -155,6 +155,10 @@ fn finish(path: &Path, labels: &[String], title: &str, author: &str, headings: V
     let count = labels.len();
     if pages.len() != count {
         return Err(format!("预览选中了 {count} 页，打印结果为 {} 页。请检查纸张大小或使用系统打印。", pages.len()));
+    }
+    for index in rotated {
+        let page = pages.get(&index).ok_or("横向页码超出导出范围。")?;
+        pdf.get_dictionary_mut(*page).map_err(|e| e.to_string())?.set("Rotate", 90_i64);
     }
     pdf.catalog_mut().map_err(|e| e.to_string())?.set("PageLabels", page_labels(labels));
     let mut info = Dictionary::new();
@@ -173,7 +177,7 @@ fn finish(path: &Path, labels: &[String], title: &str, author: &str, headings: V
 #[tauri::command]
 pub async fn export_pdf(
     window: WebviewWindow, app: AppHandle, files: State<'_, Files>, exports: State<'_, Exports>, name: String,
-    width_mm: f64, height_mm: f64, page_count: usize, remember: bool,
+    width_mm: f64, height_mm: f64, page_count: usize, rotated: Vec<u32>, remember: bool,
     title: String, author: String, bookmarks: Vec<Heading>, page_labels: Vec<String>,
 ) -> Result<bool, String> {
     if page_count == 0 || page_labels.len() != page_count ||
@@ -203,7 +207,7 @@ pub async fn export_pdf(
     spawn_blocking(move || {
         let _temp = temp;
         if job.0.load(Ordering::Acquire) == CANCELED { return Ok(false); }
-        let bytes = finish(&path, &page_labels, &title, &author, bookmarks)?;
+        let bytes = finish(&path, &page_labels, &title, &author, bookmarks, rotated)?;
         if job.0.compare_exchange(RENDERING, PUBLISHING, Ordering::AcqRel, Ordering::Acquire).is_err() {
             return Ok(false);
         }

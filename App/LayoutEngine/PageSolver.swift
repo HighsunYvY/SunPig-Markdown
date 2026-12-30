@@ -7,11 +7,12 @@ struct PageSolver {
     struct Piece: Equatable {
         let top, bottom, penalty, header: Int
         let forced, joined: Bool
+        var footer = 0, reserve = 0, limit = 0
 
         func matches(_ old: Piece, shiftedBy offset: Int) -> Bool {
             top - old.top == offset && bottom - old.bottom == offset &&
             penalty == old.penalty && header == old.header &&
-            forced == old.forced && joined == old.joined
+            forced == old.forced && joined == old.joined && footer == old.footer && reserve == old.reserve && limit == old.limit
         }
     }
 
@@ -19,8 +20,10 @@ struct PageSolver {
         let height: Int
         let academic: Bool
         let pieces: [Piece]
+        var balance = 0.0
 
-        init(height: Int, academic: Bool, pieces: [Piece]) {
+        init(height: Int, academic: Bool, pieces: [Piece], balance: Double = 0) {
+            self.balance = balance
             self.height = height
             self.academic = academic
             self.pieces = pieces
@@ -83,7 +86,7 @@ struct PageSolver {
         cost[0] = 0
 
         // The following piece decides whether an end is scored like a last page.
-        let old = last?.input.height == height && last?.input.academic == input.academic ? last : nil
+        let old = last?.input.height == height && last?.input.academic == input.academic && last?.input.balance == input.balance ? last : nil
         let previous = old?.input.pieces ?? []
         let m = previous.count
         var prefix = 0, suffix = n
@@ -102,6 +105,14 @@ struct PageSolver {
             }
         }
 
+        // References reserve their notes only once, on the first citing page.
+        var notes = [0]
+        for p in pieces { notes.append(notes.last! + p.reserve) }
+        func fill(_ a: Int, _ b: Int) -> Double {
+            let p = pieces[a], last = pieces[b-1]
+            let used = last.bottom-p.top + p.header + last.footer + notes[b]-notes[a]
+            return Double(used) / Double(p.limit > 0 ? p.limit : height)
+        }
         var stable = n + 1, delta = Double.nan
         for end in (prefix + 1)..<(n + 1) {
             try Task.checkCancellation()
@@ -113,11 +124,20 @@ struct PageSolver {
                 let first = pieces[start]
                 let body = bottom - first.top
                 if body > height { break }
-                let used = body + first.header
-                if used <= height && !first.joined {
-                    let slack = max(0, (final ? lastFill : 1) - Double(used) / Double(height))
-                    let penalty = start == 0 || first.forced ? 0 : first.penalty
-                    let base = 1400.0 + (final ? 2800.0 : 1100.0) * slack * slack
+                let ratio = fill(start,end)
+                if ratio <= 1 && !first.joined && cost[start].isFinite {
+                    let slack = max(0, (final && first.limit == 0 ? lastFill : 1) - ratio)
+                    var penalty = start == 0 || first.forced ? 0 : first.penalty
+                    // A short intermediate slice can occur far from either table edge.
+                    if first.header > 0 && pieces[end-1].footer > 0 && end-start <= 2 {
+                        penalty += end-start == 1 ? 850 : 180
+                    }
+                    var base = 1400.0 + (final && first.limit == 0 ? 2800.0 : 1100.0) * slack * slack
+                    if start > 0 && !first.forced && input.balance > 0 {
+                        let delta = abs(ratio - fill(parent[start],start))
+                        let excess = max(0,delta - (final ? 0.34 : 0.08))
+                        base += input.balance * excess * excess
+                    }
                     let score = cost[start] + ((base + Double(penalty)) * precision).rounded()
                     if score < cost[end] {
                         cost[end] = score
@@ -130,7 +150,7 @@ struct PageSolver {
             // Reuse a translated tail only after every possible predecessor
             // has the same cost delta, or at a mandatory page boundary.
             let prior = end + m - n
-            if let old, end >= suffix, end < n, prior > 0, cost[end].isFinite, old.cost[prior].isFinite {
+            if let old, input.balance == 0, end >= suffix, end < n, prior > 0, cost[end].isFinite, old.cost[prior].isFinite {
                 let change = cost[end] - old.cost[prior]
                 if change != delta { stable = end; delta = change }
                 if pieces[end].forced || (stable < end && pieces[end].bottom - pieces[stable - 1].top > height) {

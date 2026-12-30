@@ -155,7 +155,7 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             var width: Int?
             if let query = parts.queryItems {
                 guard query.count == 1, query.first?.name == "printWidth",
-                      let value = Int(query.first?.value ?? ""), (1...4096).contains(value) else {
+                      let value = Int(query.first?.value ?? ""), (1...16384).contains(value) else {
                     throw URLError(.badURL)
                 }
                 width = value
@@ -219,7 +219,8 @@ final class LocalResources: NSObject, WKURLSchemeHandler {
             if let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
                 let alpha = thumbnail.alphaInfo
                 let opaque = alpha == .none || alpha == .noneSkipFirst || alpha == .noneSkipLast
-                let output: UTType = opaque ? .jpeg : .png
+                // Keep screenshot text and flat fills lossless on both platforms.
+                let output: UTType = opaque && type != .png ? .jpeg : .png
                 let encoded = NSMutableData()
                 if let destination = CGImageDestinationCreateWithData(encoded, output.identifier as CFString, 1, nil) {
                     CGImageDestinationAddImage(destination, thumbnail,

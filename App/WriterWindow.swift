@@ -137,7 +137,7 @@ private struct Workspace: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if editor.mode == .pdf, let pdf = editor.preview {
-                PDFControls(navigation: navigation, count: pdf.pageCount, issues: editor.pdfIssues,
+                PDFControls(navigation: navigation, count: pdf.pageCount, issues: editor.pdfIssues, quality: editor.pdfQuality,
                             tail: editor.pdfTail, compact: editor.toggleCompactTail, edit: editor.editFromPDF)
                     .padding(.trailing, 16).padding(.bottom, 14)
             } else if editor.mode != .pdf, !editor.blockEditing {
