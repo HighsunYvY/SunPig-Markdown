@@ -133,9 +133,19 @@ body { overflow:hidden; margin:0 }
   zoom:var(--preview-zoom,1);
   width:calc(100% * var(--preview-zoom,1));
 }
-[data-mode=split] #editor .cm-content {width:max(60px,calc(100% - 72px));margin-left:50px}
-/* The permanent sidebar replaces the 44px floating outline rail. */
-[data-mode=split] .sp-sidebar #editor .cm-content {width:max(60px,calc(100% - 48px));margin-left:14px}
+/* Interpolate only the gutter. Resizing the window or dragging either divider
+   still changes the text width immediately. The native sidebar supplies the duration. */
+@property --sp-sidebar-open { syntax:"<number>"; inherits:false; initial-value:0 }
+.sp-sidebar #editor .cm-content {--sp-sidebar-open:1}
+[data-mode=split] #editor .cm-content {
+  width:max(60px,calc(100% - 72px + 24px * var(--sp-sidebar-open,0)));
+  margin-left:calc(50px - 36px * var(--sp-sidebar-open,0));
+}
+@media (prefers-reduced-motion:no-preference) {
+  [data-mode=split] #editor .cm-content {
+    transition:--sp-sidebar-open var(--sp-sidebar-time,0ms) cubic-bezier(.32,0,.22,1);
+  }
+}
 #editor .sp-source .cm-content {font:var(--source-size,13px)/var(--source-height,21px) var(--source-face,var(--mono));letter-spacing:0;tab-size:4}
 /* During IME composition decorations are frozen. As soon as marked text
    replaces the empty line's BR, it needs the normal body line height. */

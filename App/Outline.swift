@@ -257,6 +257,8 @@ private struct WaveRail: View {
 private struct BookmarkButton: View {
     let heading: Heading
     @Binding var bookmarks: Set<OutlineBookmark>
+    var reveal = true
+    @FocusState private var focused: Bool
 
     var body: some View {
         let saved = bookmarks.contains(heading.bookmark)
@@ -269,10 +271,12 @@ private struct BookmarkButton: View {
             }
         } label: {
             Image(systemName: saved ? "bookmark.fill" : "bookmark")
+                .opacity(saved || reveal || focused ? 1 : 0)
                 .frame(width: 22, height: 22)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .focused($focused)
         .foregroundStyle(saved ? Color.accentColor : .secondary)
         .help(action)
         .accessibilityLabel(action)
@@ -342,6 +346,7 @@ private struct OutlinePanel: View {
     @State private var scope: Scope = .all
     @State private var selection: Int?
     @FocusState private var searching: Bool
+    private var inSidebar: Bool { focusRequest != nil }
 
     private enum Scope: String, CaseIterable {
         case all = "全部标题"
@@ -372,7 +377,7 @@ private struct OutlinePanel: View {
         let wasSearching = searching
         searching = false
         // Let the search field finish resigning before restoring the editor.
-        if wasSearching && focusRequest != nil {
+        if wasSearching && inSidebar {
             DispatchQueue.main.async { onJump(line) }
         } else { onJump(line) }
     }
@@ -394,48 +399,42 @@ private struct OutlinePanel: View {
                     jump(match.id)
                 }
             }
-            .onMoveCommand { direction in
-                switch direction {
-                case .up: move(-1, in: rows)
-                case .down: move(1, in: rows)
-                default: break
-                }
+            .onKeyPress(keys: [.upArrow, .downArrow]) { press in
+                // The input method owns the arrow keys while composing text.
+                guard searching, !rows.isEmpty,
+                      press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty,
+                      (NSApp.keyWindow?.firstResponder as? NSTextView)?.hasMarkedText() != true
+                else { return .ignored }
+                move(press.key == .upArrow ? -1 : 1, in: rows)
+                return .handled
             }
     }
 
     private func searchBar(in rows: [Heading]) -> some View {
-        HStack(spacing: 7) {
-            HStack(spacing: 5) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                searchField(in: rows)
-                    .textFieldStyle(.plain)
-                    .onExitCommand {
-                        if query.isEmpty { searching = false }
-                        else { query = "" }
-                    }
-                if !query.isEmpty {
-                    Button { query = ""; searching = true } label: {
-                        Image(systemName: "xmark.circle.fill")
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel("清空搜索")
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            searchField(in: rows)
+                .textFieldStyle(.plain)
+                .onExitCommand {
+                    if query.isEmpty { searching = false }
+                    else { query = "" }
                 }
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 28)
-            .background(Color.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 8))
-            .overlay {
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.accentColor.opacity(searching ? 0.7 : 0), lineWidth: 1.5)
-                    .allowsHitTesting(false)
+            if !query.isEmpty {
+                Button { query = ""; searching = true } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .frame(width: 18, height: 24).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("清空搜索")
             }
             Menu {
                 scopePicker.pickerStyle(.inline)
             } label: {
                 Image(systemName: scope == .all ? "line.3.horizontal.decrease.circle" :
                       "line.3.horizontal.decrease.circle.fill")
-                    .font(.system(size: 16))
+                    .font(.system(size: 14))
+                    .frame(width: 24, height: 24)
                     .foregroundStyle(scope == .all ? Color.secondary : .accentColor)
             }
             .menuStyle(.borderlessButton)
@@ -445,29 +444,55 @@ private struct OutlinePanel: View {
             .accessibilityLabel("筛选标题")
             .accessibilityValue(scope.rawValue)
         }
+        .padding(.leading, 8).padding(.trailing, 4)
+        .frame(height: 30)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(Color.accentColor.opacity(searching ? 0.7 : 0), lineWidth: 1.5)
+                .allowsHitTesting(false)
+        }
     }
 
     var body: some View {
         let rows = results
         let current = HeadingIndex.activeIndex(in: rows, line: currentLine).map { rows[$0].id }
-        VStack(spacing: 8) {
-            if focusRequest == nil {
+        VStack(spacing: inSidebar ? 10 : 8) {
+            if inSidebar {
+                searchBar(in: rows)
+            } else {
                 searchField(in: rows).textFieldStyle(.roundedBorder)
                 scopePicker.pickerStyle(.segmented)
-            } else {
-                searchBar(in: rows)
             }
             if rows.isEmpty {
-                Text(emptyMessage)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Group {
+                    if inSidebar && headings.isEmpty && query.isEmpty && scope == .all {
+                        VStack(spacing: 5) {
+                            Text("暂无标题").fontWeight(.medium)
+                            Text("在行首输入 # 和空格创建标题").font(.callout)
+                        }
+                    } else {
+                        Text(emptyMessage)
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.top, inSidebar ? 30 : 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: inSidebar ? .top : .center)
             } else {
                 ScrollViewReader { reader in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 1) {
                             ForEach(rows) { heading in
-                                row(heading).id(heading.id)
+                                if inSidebar {
+                                    SidebarRow(selected: selection == heading.id) { hovering in
+                                        row(heading, revealBookmark: hovering)
+                                    }
+                                } else {
+                                    row(heading, revealBookmark: true)
+                                        .background(Color.accentColor.opacity(selection == heading.id ? 0.16 : 0),
+                                                    in: RoundedRectangle(cornerRadius: 7))
+                                }
                             }
                         }
                     }
@@ -477,8 +502,8 @@ private struct OutlinePanel: View {
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.top, focusRequest == nil ? 12 : 0)
+        .padding(.horizontal, inSidebar ? WorkspaceSidebar.inset : 10)
+        .padding(.top, inSidebar ? 0 : 12)
         .padding(.bottom, 10)
         .font(.system(size: 13))
         .onChange(of: focusRequest?.wrappedValue, initial: true) {
@@ -514,7 +539,7 @@ private struct OutlinePanel: View {
         return "没有匹配的标题"
     }
 
-    private func row(_ heading: Heading) -> some View {
+    private func row(_ heading: Heading, revealBookmark: Bool) -> some View {
         HStack(spacing: 4) {
             Button {
                 jump(heading.id)
@@ -534,11 +559,9 @@ private struct OutlinePanel: View {
             .buttonStyle(.plain)
             .help(heading.entry.title)
             .accessibilityAddTraits(selection == heading.id ? .isSelected : [])
-            BookmarkButton(heading: heading, bookmarks: $bookmarks)
+            BookmarkButton(heading: heading, bookmarks: $bookmarks, reveal: revealBookmark)
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(Color.accentColor.opacity(selection == heading.id ? 0.16 : 0),
-                    in: RoundedRectangle(cornerRadius: 7))
     }
 }

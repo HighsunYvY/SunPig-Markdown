@@ -79,6 +79,8 @@ final class Application: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let app = menu("SunPig Markdown")
         app.addItem(withTitle: "关于 SunPig Markdown", action: #selector(showAbout(_:)), keyEquivalent: "").target = self
         app.addItem(.separator())
+        app.addItem(withTitle: "设置…", action: #selector(GeneralSettingsWindow.present(_:)), keyEquivalent: "")
+            .target = GeneralSettingsWindow.shared
         app.addItem(withTitle: "Codex 集成…", action: #selector(showCodexIntegration(_:)), keyEquivalent: "").target = self
         app.addItem(.separator())
         app.addItem(withTitle: "隐藏 SunPig Markdown", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")

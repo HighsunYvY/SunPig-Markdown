@@ -272,19 +272,62 @@ function measure(restore?: () => void) {
     if (reader.scrollTop === top) restore?.();
   }).catch(failure);
 }
+// Keep one visible block stationary as the macOS sidebar changes the viewport.
+// Rebuild the full line map just once after the slide.
+let sidebarUntil = 0;
+let readerPin: { block: HTMLElement; top: number; line: number } | undefined;
+function setSidebar(visible: boolean, duration: number) {
+  const body = document.body;
+  if (body.classList.contains("sp-sidebar") === visible) return;
+  sidebarUntil = performance.now() + duration;
+  if (!readerPin && (mode === "read" || readerLeads()) && !facing() &&
+      zoomTop === undefined && reader.scrollTop > 0) {
+    const point = topAnchor();
+    const block = point && article.querySelector<HTMLElement>(`[data-line="${point.line}"]`);
+    if (block) {
+      const pin = readerPin = {block, top: block.getBoundingClientRect().top, line: point.line};
+      if (duration > 0) scheduleReaderMeasure();
+      else {
+        // With Reduce Motion the first animation frame can precede the native
+        // resize. Let ResizeObserver restore the position and schedule measurement.
+        // Release the pin even if a fixed-width article never changes size.
+        window.setTimeout(() => {
+          if (readerPin === pin) scheduleReaderMeasure();
+        }, 250);
+      }
+    }
+  }
+  body.style.setProperty("--sp-sidebar-time", duration + "ms");
+  body.classList.toggle("sp-sidebar", visible);
+}
+
+const readerSize = new ResizeObserver(() => {
+  if (readerPin?.block.isConnected) {
+    const delta = readerPin.block.getBoundingClientRect().top - readerPin.top;
+    if (Math.abs(delta) >= 0.5) reader.scrollTop += delta;
+  }
+  scheduleReaderMeasure();
+});
+
 // CodeMirror may apply pending widget heights while reading the first line.
 // Measure after WebKit finishes delivering the current resize notifications.
 let readerFrame=0;
-const readerSize=new ResizeObserver(()=>{
+function scheduleReaderMeasure() {
   if (readerFrame || facing()) return;
-  readerFrame=requestAnimationFrame(()=>{
+  readerFrame=requestAnimationFrame(function afterResize(now) {
+    if (now < sidebarUntil) {
+      readerFrame = requestAnimationFrame(afterResize);
+      return;
+    }
     readerFrame=0;
-    if (mode==="split" && !facing() && zoomTop===undefined) reflowReader(ed.firstLine());
+    if (!readerPin && mode === "split" && !facing() && zoomTop === undefined) reflowReader(ed.firstLine());
     else measure();
+    readerPin = undefined;
   });
-});
+}
 function zoomPreview(factor: number, [x, y]: number[], id = 0) {
   if (mode !== "split" || factor === previewZoom || !Number.isFinite(factor) || factor <= 0) return;
+  readerPin = undefined;
   editing.finish();
   const previous = previewZoom;
   previewZoom = factor;
@@ -315,6 +358,7 @@ function anchorAt(value: number, key: "line" | "top") {
 const topAnchor = () => anchorAt(reader.scrollTop + 3, "top");
 function visibleLine() {
   if (showEditor() && !readerLeads()) return ed.firstLine();
+  if (readerPin) return readerPin.line;
   if (readerLeads() && zoomTop === reader.scrollTop) return lastLine;
   const line = facing() ? proof?.line() : topAnchor()?.line;
   return line ?? (mode === "split" ? ed.firstLine() : 1);
@@ -352,11 +396,14 @@ function reportPosition() {
 }
 for(const target of [reader,view.scrollDOM]) {
   for(const kind of ["wheel","pointerdown","touchstart","keydown","beforeinput"])
-    target.addEventListener(kind,()=>owner=target===reader?"reader":"editor",{capture:true,passive:true});
+    target.addEventListener(kind, () => {
+      readerPin = undefined;
+      owner = target === reader ? "reader" : "editor";
+    }, {capture:true,passive:true});
 }
 view.scrollDOM.addEventListener("scroll", () => { if (!readerLeads()) reportPosition(); }, {passive:true});
 reader.addEventListener("scroll",()=>{
-  if (zoomTop === reader.scrollTop) return;
+  if (readerPin || zoomTop === reader.scrollTop) return;
   zoomTop = undefined;
   if (mode === "read" || readerLeads()) reportPosition();
 }, {passive:true});
@@ -393,6 +440,7 @@ async function drawReader(line:number) {
 }
 function go(line:number) {
   editing.finish();
+  readerPin = undefined;
   owner="editor";
   if (showEditor()) ed.jumpToLine(line);
   if(showReader()) moveReader(line);
@@ -432,6 +480,7 @@ function updateLayout(paper:boolean,options:PDFLayout) {
 function switchMode(to: Mode, paper: boolean, options: PDFLayout, zoom = 1) {
   editing.finish();
   const line = mode === "pdf" ? lastLine : visibleLine();
+  readerPin = undefined;
   zoomTop=undefined;
   previewZoom=zoom;
   if (positionFrame) cancelAnimationFrame(positionFrame);
@@ -578,7 +627,7 @@ async function finishEditing() {
 }
 const sunpig = {
   load, prepareCapture, switchMode, go, command, refreshResources,
-  updateLayout, zoomPreview, files, addLinks, finishEditing
+  updateLayout, setSidebar, zoomPreview, files, addLinks, finishEditing
 };
 export type EditorAPI = typeof sunpig;
 Object.assign(window, {sunpig});

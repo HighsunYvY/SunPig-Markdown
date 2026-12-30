@@ -32,19 +32,22 @@ final class LayoutPanel: NSPanel {
 }
 
 private struct LayoutInspector: View {
+    private enum Tab: String, CaseIterable {
+        case page = "页面", text = "文字", document = "文档", presets = "预设"
+    }
+
     @ObservedObject var editor: EditorSession
     let close: () -> Void
     @State private var settings: ReportSettings
-    @State private var page = 0
+    @State private var page = Tab.page
+    @State private var visited: Set<Tab> = [.page]
     @State private var linked = false
     @State private var presets: [LayoutPreset] = []
-    @State private var name = ""
     @State private var selected: UUID?
-    @State private var deleting = false
+    @State private var naming: LayoutPreset?
+    @State private var deleting: LayoutPreset?
     @State private var message = ""
     @State private var families: [String] = []
-    @AppStorage("rememberExportFolder") private var rememberDirectory = false
-    @AppStorage("autosaveNamed") private var autosaveNamed = false
 
     init(editor: EditorSession, close: @escaping () -> Void) {
         self.editor = editor
@@ -52,7 +55,6 @@ private struct LayoutInspector: View {
         _settings = State(initialValue: editor.report)
     }
     private var f: ReportFormat { settings.format }
-    private var selection: Int? { presets.firstIndex { $0.id == selected } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -61,24 +63,35 @@ private struct LayoutInspector: View {
                     ForEach(PDFStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.labelsHidden().frame(width: 132).accessibilityLabel("PDF 样式")
                 Spacer()
-                Text("\(f.widthMM.formatted()) × \(f.heightMM.formatted()) mm")
-                    .monospacedDigit().foregroundStyle(.secondary).help("正文可用宽度与高度")
+                Text("正文区 \(f.widthMM.formatted()) × \(f.heightMM.formatted()) mm")
+                    .font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                    .help("扣除页边距后的正文宽度与高度")
             }.padding(.horizontal, 16).padding(.vertical, 10)
             Picker("设置", selection: $page) {
-                Text("页面").tag(0)
-                Text("文字").tag(1)
-                Text("文档").tag(2)
-                Text("预设").tag(3)
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 10)
             Divider()
-            Form {
-                switch page {
-                case 0: pageOptions
-                case 1: textOptions
-                case 2: metadata
-                default: presetOptions
+            // Each visited tab owns its native scroll view. A new tab starts at
+            // the top, and returning to a tab restores the exact previous offset.
+            ZStack {
+                ForEach(Tab.allCases, id: \.self) { tab in
+                    if tab == page || visited.contains(tab) {
+                        Form {
+                            switch tab {
+                            case .page: pageOptions
+                            case .text: textOptions
+                            case .document: metadata
+                            case .presets: presetOptions
+                            }
+                        }
+                        .formStyle(.grouped)
+                        .opacity(tab == page ? 1 : 0)
+                        .allowsHitTesting(tab == page)
+                        .disabled(tab != page)
+                        .accessibilityHidden(tab != page)
+                    }
                 }
-            }.formStyle(.grouped)
+            }
             Divider()
             HStack {
                 Button("还原此样式") {
@@ -114,24 +127,34 @@ private struct LayoutInspector: View {
             if settings != new { settings = new }
         }
         .onChange(of: page) { _, new in
-            if new == 1 && families.isEmpty { families = NSFontManager.shared.availableFontFamilies.sorted() }
+            visited.insert(new)
+            if new == .text && families.isEmpty { families = NSFontManager.shared.availableFontFamilies.sorted() }
         }
         .alert("排版预设", isPresented: Binding(get: { !message.isEmpty }, set: { if !$0 { message = "" } })) {
             Button("好", role: .cancel) {}
         } message: {
             Text(message)
         }
-        .alert("删除此个人预设？", isPresented: $deleting) {
-            Button("取消", role: .cancel) {}
-            Button("删除", role: .destructive) {
-                if let i = selection {
-                    presets.remove(at: i)
-                    selected = nil
-                    name = ""
+        .sheet(item: $naming) { item in
+            PresetNameSheet(item: item, presets: presets) { name in
+                if let i = presets.firstIndex(where: { $0.id == item.id }) {
+                    presets[i].name = name
                     saveList()
+                } else {
+                    insert(LayoutPreset(name: name, format: item.format))
                 }
             }
-        } message: {
+        }
+        .alert("删除预设「\(deleting?.name ?? "")」？", isPresented: Binding(
+            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
+        ), presenting: deleting) { item in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) {
+                presets.removeAll { $0.id == item.id }
+                if selected == item.id { selected = nil }
+                saveList()
+            }
+        } message: { _ in
             Text("当前文稿会保留已经应用的排版。")
         }
     }
@@ -155,12 +178,14 @@ private struct LayoutInspector: View {
                 }
                 settings.format.margins = margins
             })
-        return HStack {
-            Text(label)
-            TextField(label, value: value, format: .number.precision(.fractionLength(0...1)))
-                .labelsHidden().multilineTextAlignment(.trailing).frame(minWidth: 38)
-            Stepper(label, value: value, in: 6...60, step: 1).labelsHidden()
+        return HStack(spacing: 6) {
+            Text(label).accessibilityHidden(true)
+            TextField("\(label)页边距（毫米）", value: value, format: .number.precision(.fractionLength(0...1)))
+                .labelsHidden().monospacedDigit().multilineTextAlignment(.trailing)
+                .textFieldStyle(.roundedBorder).frame(width: 56)
+            Stepper("调整\(label)页边距（毫米）", value: value, in: 6...60, step: 1).labelsHidden()
         }
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder private var pageOptions: some View {
@@ -182,16 +207,18 @@ private struct LayoutInspector: View {
                 margin("左", \.left)
                 margin("右", \.right)
             }
+            Toggle("四边联动", isOn: $linked)
+        } header: {
             HStack {
-                Toggle("四边联动", isOn: $linked)
+                Text("页边距（毫米）")
                 Spacer()
-                Button("恢复默认") {
+                Button("还原页边距") {
                     settings.format.margins = Margins(settings.style)
                     linked = false
                 }
+                .buttonStyle(.borderless).font(.callout)
+                .disabled(f.margins == Margins(settings.style) && !linked)
             }
-        } header: {
-            Text("页边距（毫米）")
         }
         Section("分页") {
             Picker("另起一页", selection: $settings.format.chapterLevel) {
@@ -293,11 +320,15 @@ private struct LayoutInspector: View {
         Section {
             Toggle("压缩大图", isOn: $settings.format.compress)
         } footer: {
-            Text("默认保留原图。开启后，大幅位图按约 192 dpi 输出，PDF 预览同步更新。矢量图表保持清晰。")
-        }
-        Section("本机通用选项") {
-            Toggle("停笔后自动保存已命名文稿", isOn: $autosaveNamed)
-            Toggle("导出时记住上次使用的文件夹", isOn: $rememberDirectory)
+            VStack(alignment: .leading, spacing: 14) {
+                Text("默认保留原图。开启后，大幅位图按约 192 dpi 输出，PDF 预览同步更新。矢量图表保持清晰。")
+                Button {
+                    GeneralSettingsWindow.shared.present(nil)
+                } label: {
+                    Label("自动保存与导出位置…", systemImage: "gearshape")
+                }
+                .buttonStyle(.link).font(.callout).help("打开应用设置")
+            }
         }
     }
 
@@ -313,80 +344,121 @@ private struct LayoutInspector: View {
         next.id = UUID()
         presets.append(next)
         selected = next.id
-        name = next.name
         settings.format = next.format
         saveList()
     }
+
+    private func importPreset() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { insert(try LayoutPreset.load(url)) }
+        catch { message = "无法读取预设，请检查文件版本、页面参数和字体名称。" }
+    }
+
+    private func exportPreset(_ item: LayoutPreset) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = item.name.replacingOccurrences(of: "/", with: "-") + ".json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try item.export(to: url) }
+        catch { message = error.localizedDescription }
+    }
+
     @ViewBuilder private var presetOptions: some View {
         Section {
-            if presets.isEmpty { Text("还没有个人预设。调整页面与文字后，为它起个名字。").foregroundStyle(.secondary) }
             ForEach(presets) { preset in
-                Button {
-                    selected = preset.id
-                    name = preset.name
-                    settings.format = preset.format
-                } label: {
-                    HStack {
-                        Image(systemName: preset.id == selected ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(preset.id == selected ? Color.accentColor : .secondary)
-                        Text(preset.name)
-                        Spacer()
-                        Text(preset.format.style.title).foregroundStyle(.secondary).font(.caption)
-                    }.contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                presetRow(preset)
+            }
+            HStack {
+                Button("新建预设…") { naming = LayoutPreset(name: "", format: f) }
+                Spacer()
+                Button("导入 JSON…", action: importPreset)
             }
         } header: {
             Text("个人预设")
         } footer: {
-            Text("选择后在本文档中应用。预设只包含版面与字体，文稿信息和存储路径保留在本机。")
+            Text(presets.isEmpty
+                 ? "把当前页面与文字设置存为预设，方便在其他文稿中使用。"
+                 : "点按预设即可应用。预设只包含版面与字体，文稿信息和存储路径保留在本机。")
         }
-        Section {
-            TextField("名称", text: $name)
-            HStack {
-                let trimmed = ReportInfo.clean(name, max: 48).trimmingCharacters(in: .whitespaces)
-                Button("新建") { insert(.init(name: trimmed, format: f)) }.disabled(trimmed.isEmpty)
+    }
+
+    private func presetRow(_ preset: LayoutPreset) -> some View {
+        let active = selected == preset.id
+        let changed = active && preset.format != f
+        return HStack(spacing: 8) {
+            Button {
+                selected = preset.id
+                settings.format = preset.format
+            } label: {
+                HStack {
+                    Image(systemName: changed ? "circle.dashed" : (active ? "checkmark.circle.fill" : "circle"))
+                        .foregroundStyle(active ? Color.accentColor : .secondary)
+                    Text(preset.name).lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text(preset.format.style.title).foregroundStyle(.secondary).font(.caption)
+                }.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(changed ? "重新应用已保存的预设" : preset.name)
+            .accessibilityValue(changed ? "排版已修改" : (active ? "已应用" : ""))
+            if changed {
                 Button("更新") {
-                    guard let i = selection else { return }
+                    guard let i = presets.firstIndex(where: { $0.id == preset.id }) else { return }
                     presets[i].format = f
                     saveList()
-                }.disabled(selection == nil)
-                Button("重命名") {
-                    guard let i = selection else { return }
-                    if presets.contains(where: { $0.name == trimmed && $0.id != selected }) {
-                        message = "已有同名预设，请换一个名称。"
-                        return
-                    }
-                    presets[i].name = trimmed
-                    saveList()
-                }.disabled(selection == nil || trimmed.isEmpty)
+                }.help("用当前排版更新此预设")
             }
-            HStack {
-                Button("复制") { if let i = selection { insert(presets[i]) } }.disabled(selection == nil)
-                Spacer()
-                Button("删除…", role: .destructive) { deleting = true }.disabled(selection == nil)
+            Menu {
+                Button("重命名…") { naming = preset }
+                Button("复制") { insert(preset) }
+                Button("导出 JSON…") { exportPreset(preset) }
+                Divider()
+                Button("删除…", role: .destructive) { deleting = preset }
+            } label: {
+                Label("管理预设 \(preset.name)", systemImage: "ellipsis.circle")
+                    .labelStyle(.iconOnly)
             }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("管理预设「\(preset.name)」")
         }
-        Section {
+    }
+}
+
+private struct PresetNameSheet: View {
+    let item: LayoutPreset
+    let presets: [LayoutPreset]
+    let save: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+
+    init(item: LayoutPreset, presets: [LayoutPreset], save: @escaping (String) -> Void) {
+        self.item = item
+        self.presets = presets
+        self.save = save
+        _name = State(initialValue: item.name)
+    }
+
+    var body: some View {
+        let renaming = presets.contains { $0.id == item.id }
+        let trimmed = ReportInfo.clean(name, max: 48).trimmingCharacters(in: .whitespaces)
+        let duplicate = presets.contains { $0.id != item.id && $0.name == trimmed }
+        VStack(alignment: .leading, spacing: 12) {
+            Text(renaming ? "重命名预设" : "新建预设").font(.headline)
+            TextField("预设名称", text: $name).textFieldStyle(.roundedBorder)
+            if duplicate { Text("已有同名预设，请换一个名称。").font(.callout).foregroundStyle(.secondary) }
             HStack {
-                Button("导入 JSON…") {
-                    let panel = NSOpenPanel()
-                    panel.allowedContentTypes = [.json]
-                    if panel.runModal() == .OK, let url = panel.url {
-                        do { insert(try LayoutPreset.load(url)) } catch { message = "无法读取预设，请检查文件版本、页面参数和字体名称。" }
-                    }
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(renaming ? "重命名" : "新建") {
+                    save(trimmed)
+                    dismiss()
                 }
-                Spacer()
-                Button("导出 JSON…") {
-                    guard let i = selection else { return }
-                    let preset = presets[i]
-                    let panel = NSSavePanel()
-                    panel.allowedContentTypes = [.json]
-                    panel.nameFieldStringValue = preset.name.replacingOccurrences(of: "/", with: "-") + ".json"
-                    if panel.runModal() == .OK, let url = panel.url {
-                        do { try preset.export(to: url) } catch { message = error.localizedDescription }
-                    }
-                }.disabled(selection == nil)
+                .keyboardShortcut(.defaultAction)
+                .disabled(trimmed.isEmpty || duplicate || trimmed == item.name)
             }
         }
+        .frame(width: 264).padding(20)
     }
 }
