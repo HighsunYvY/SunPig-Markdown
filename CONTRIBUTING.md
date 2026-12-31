@@ -42,7 +42,7 @@ macOS 负责新功能和主要验收，Windows 选择已经适配的功能版本
 | Windows | 按 [Windows 发布步骤](Windows/README.md#选择发布版本)跟进一个编码或修订当前版本。只追加 [Windows 构建记录](Windows/ReleaseBuilds.json)。 | 标签用 `windows-编码`，修订时加 `-r1`、`-r2`。Tauri 比较数字版本 `年份.Windows构建序号.0`。 |
 | Codex | 修改技能内容时独立增加插件版本。 | 两端随附和独立插件均使用 [package_codex.py](Scripts/package_codex.py) 的 `VERSION`。 |
 
-首发 Windows 版本 `26K7EA` 已占用历史序号 5，系统版本为 `26.5.0`。Mac 保持 `26KBC0`（构建 4），下次从 6 开始。若 Windows 先单独修复安装器，标签为 `windows-26K7EA-r1`，系统版本为 `26.6.0`。两端可以出现相同的数字序号，升级时只比较本平台的记录。
+首发 Windows 版本 `26K7EA` 已占用历史序号 5，系统版本为 `26.5.0`。Mac 从 `26K7EB`（构建 6）开始通过独立的 Sparkle 清单更新。若 Windows 先单独修复安装器，标签为 `windows-26K7EA-r1`，系统版本为 `26.6.0`。两端可以出现相同的数字序号，升级时只比较本平台的记录。
 
 编码用于辨认版本，字母和十六进制后缀不表示先后。选定版本只写入记录，维护者仍需核对实际源码和功能。把本次版本记录、[更新日志](CHANGELOG.md)与对应源码一起提交，用平台标签固定经过验收的提交。已发布的标签和附件保持原样，修复时分配更高的本平台构建号。
 
@@ -55,7 +55,7 @@ Mac 维护者使用 Sparkle 签名。Windows 维护者独立保管 Tauri 密钥�
 ### 首次准备
 
 1. 准备 [Mac 构建环境](README.md#从源码构建)。制作 DMG 另外需要 **Python 3.11+** 和 `venv`，可以通过 `make distribution PYTHON=/path/to/python3` 指定解释器。首次分发会下载 [Sparkle](https://sparkle-project.org/documentation/) 和 [DMG 构建依赖](Scripts/dmg-requirements.txt)。依赖版本与文件摘要都已固定。
-2. 由指定的签名维护者在自己的 Mac 上运行一次 `make update-key`。Sparkle 在登录钥匙串的 `app.sunpig.markdown.updates` 账户中生成或复用更新签名密钥，把**公钥**写入 `Resources/SparklePublicKey.txt`。已存在的公钥文件会保留。两人通过可信渠道核对公钥，将公钥文件随代码纳入版本控制。
+2. 仓库已登记 macOS 更新公钥。后续版本沿用同一把密钥。仅在首次建立签名环境且尚未发布时，由指定的签名维护者在自己的 Mac 上运行一次 `make update-key`。Sparkle 在登录钥匙串的 `app.sunpig.markdown.updates` 账户中生成或复用更新签名密钥，把**公钥**写入 `Resources/SparklePublicKey.txt`。已存在的公钥文件会保留。两人通过可信渠道核对公钥，将公钥文件随代码纳入版本控制。
 3. 签名维护者按照 [Sparkle 密钥说明](https://sparkle-project.org/documentation/#3-segue-for-security-concerns)保管加密备份。私钥留在受控的签名环境，避免写进仓库、聊天、命令参数和日志。使用独立签名文件时，`SUNPIG_ED_KEY_FILE` 只填写仓库外的私钥文件路径，文件归本人所有且权限为 `0600`。日常使用钥匙串时保持该变量未设置。
 
 应用采用本机临时签名，Sparkle 使用嵌入应用的 Ed25519 公钥校验更新清单和 ZIP。两者都无法提供 Apple Developer ID 身份和公证。正式签名密钥需要跨版本保留。丢失密钥时，先暂停分发，恢复原密钥或安排用户从可信来源手动安装使用新公钥的版本。
@@ -66,7 +66,7 @@ Mac 维护者使用 Sparkle 签名。Windows 维护者独立保管 Tauri 密钥�
 2. **固定源代码。** 复核要发布的提交和对应的六位标签。用该版本的干净源码构建，确认公钥与历史版本相同。分发工具用标签拼接下载地址，请保持编码、大小写和标签完全一致。
 3. **本地打包。** 运行 `make distribution`。工具重建当前编码的应用、挂载检查 DMG、解压验证更新 ZIP、核对随附技能，再生成并验证签名和摘要。产物位于 `build/distribution/<编码>/<架构>/`，待发布的清单位于 `build/updates/macos/`。同名产物会保留。复核构建可指定 `DIST_DIR=build/review CHANNEL_DIR=build/review-updates`。普通 App 和 Preview 保持独立。
 4. **交叉验收。** 另一位维护者从可信的同版本源码中运行 `make verify-distribution`。把收到的文件放到同样的目录结构，或指定其他根目录。验证时只需要公钥、Swift 和 Python 3.9+。例如 `make verify-distribution DIST_DIR=build/review VERIFY_ARCH=arm64` 会先验证清单签名，再比对六个指定文件的 SHA-256。任一项失败都应停止发布并查明原因。
-5. **发布到 GitHub。** 在 [Releases](https://github.com/HighsunYvY/SunPig-Markdown/releases) 为核对过的六位标签建草稿，将 `ReleaseNotes.md` 作为说明并上传表中全部八个附件。核对名称、大小和架构后，取消勾选 **Set as the latest release**，公开正式版。使用 GitHub CLI 时显式传入 [`--latest=false`](https://cli.github.com/manual/gh_release_create)。确认 ZIP 可下载，再按[更新清单](#更新清单)发布当前架构的两个文件。
+5. **发布到 GitHub。** 在 [Releases](https://github.com/HighsunYvY/SunPig-Markdown/releases) 为核对过的六位标签建草稿，将 `ReleaseNotes.md` 作为说明并上传表中全部八个附件。核对名称、大小和架构后，将 **Release label** 设为 **None**（旧界面取消勾选 **Set as the latest release**），公开正式版。使用 GitHub CLI 时显式传入 [`--latest=false`](https://cli.github.com/manual/gh_release_create)。确认 ZIP 可下载，再按[更新清单](#更新清单)发布当前架构的两个文件。
 
 | 发行文件 | 用途 |
 | --- | --- |

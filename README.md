@@ -1,8 +1,8 @@
 <div align="center">
   <a href="#关于-sunpig"><img src="docs/readme/sunpig-banner.png" width="100%" alt="SunPig Markdown · 让想法升起。"></a>
   <p>用 Markdown 写报告、绘制科学图表，在本机导出排好版的 PDF。</p>
-  <p><a href="#macos-26">macOS 26+ · 26KBC0</a> &nbsp;·&nbsp; <a href="#windows-11-x64">Windows 11 x64 · 26K7EA</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">更新日志</a></p>
-  <p><a href="#从源码构建"><img src="docs/readme/build.svg" width="182" alt="从源码构建"></a></p>
+  <p><a href="#macos-26">macOS 26+ · 26K7EB</a> &nbsp;·&nbsp; <a href="#windows-11-x64">Windows 11 x64 · 26K7EA</a> &nbsp;·&nbsp; <a href="CHANGELOG.md">更新日志</a></p>
+  <p><strong><a href="https://github.com/HighsunYvY/SunPig-Markdown/releases/download/26K7EB/SunPig-Markdown-26K7EB-arm64.dmg">下载 macOS 版 · Apple 芯片</a></strong> &nbsp;·&nbsp; <a href="https://github.com/HighsunYvY/SunPig-Markdown/releases/download/26K7EB/SunPig-Codex-1.2.0.zip">Codex 插件 1.2.0</a> &nbsp;·&nbsp; <a href="#从源码构建">从源码构建</a></p>
   <p>
     <a href="#安装与更新">安装与更新</a> &nbsp;·&nbsp;
     <a href="#开始写作">写作</a> &nbsp;·&nbsp;
@@ -43,9 +43,9 @@ SunPig 以 macOS 为主要开发和验证平台。Windows 版按自己的节奏�
 
 ### macOS 26+
 
-首次安装时，在六位编码对应的发行页找到 `SunPig-Markdown-编码-架构.dmg`。Apple 芯片选 `arm64`，Intel Mac 选 `x86_64`。尚未提供对应镜像时，可以[从源码构建](#从源码构建)。
+**Apple 芯片**　下载 [SunPig Markdown 26K7EB 安装镜像](https://github.com/HighsunYvY/SunPig-Markdown/releases/download/26K7EB/SunPig-Markdown-26K7EB-arm64.dmg)，或在[本版发行页](https://github.com/HighsunYvY/SunPig-Markdown/releases/tag/26K7EB)查看说明和签名校验文件。此版本提供 `arm64` 安装包。Intel Mac 可尝试[从源码构建](#从源码构建)。
 
-下载后可在终端输入 `shasum -a 256 `，留一个空格，把 DMG 拖进终端后按回车。将结果与同一版本 `SHA256SUMS-架构` 中该文件的记录比对。若结果不同，请停止安装。需要确认签名时，请用已信任的项目公钥[复核发行包](CONTRIBUTING.md#每次发布)。
+下载后可在终端输入 `shasum -a 256 `，留一个空格，把 DMG 拖进终端后按回车。将结果与同一版本 [`SHA256SUMS-arm64`](https://github.com/HighsunYvY/SunPig-Markdown/releases/download/26K7EB/SHA256SUMS-arm64) 中该文件的记录比对。若结果不同，请停止安装。需要确认签名时，请用已信任的项目公钥[复核发行包](CONTRIBUTING.md#每次发布)。
 
 1. 双击 DMG，把 **SunPig Markdown** 拖进右侧「应用程序」。若已有旧版，请先保存文稿并退出应用。
 2. 推出磁盘镜像，从「应用程序」打开 SunPig。首次打开前，请先确认下载来源和版本。当前分发采用本机临时签名，尚无 Apple Developer ID 签名和公证。若系统无法验证开发者，确认来源可信后可按 [Apple 的说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中选择「仍要打开」。遇到损坏或恶意软件警告时，请停止安装。
@@ -160,6 +160,8 @@ $$
 | 比较与分布 | `scatter` 散点、`interval` 点区间、`paired` 配对比较、`histogram` 直方图、`box` 箱线图 |
 | 矩阵、过程与明细 | `heatmap` 热力图、`confusion` 混淆矩阵、`timeline` 时间线、`table` 数据表 |
 
+在即时渲染模式选中图表，点击 **配色**，可在「海盐珊瑚」和「蓝粉渐变」之间切换。也可以在图表围栏顶层写入 `palette: blue-pink`。同一组子图共用配色，数据表沿用表格样式。
+
 在阅读模式中，将指针移到图上查看数值，或用方向键逐点检查。浮动工具栏可以切换表格、复制图形、格式化表格或原始 TSV。导出的 PDF 只保留报告内容。
 
 </details>
@@ -191,6 +193,8 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 
 在 **文件 → 排版与导出** 选择样式，默认使用 Original。打开 **显示 → 写作页界** 或 **并排分页预览**，可以边写边看分页位置。按 <kbd>⌘5</kbd> 查看白底成品，再按 <kbd>⇧⌘E</kbd> 导出全文或连续几页。分段导出保留原文页码。
 
+在 **页面 → 智能分页** 中选择均衡排版、紧凑排版、学术严谨或出版精排。跨页段落两端可保留至少两行或三行。纵向文稿开启「超宽内容自动横排」后，宽表和图表可以独占横向页面，后续正文恢复纵向。
+
 遇到页末放不下的图表，SunPig 会比较原位排放、缩放和同节浮动的效果。图片和图注可以一起移到下一页，让本节后面的段落补上空白。长表按行拆分，空间允许时在下一页重复表头。导出前可以定位留白、缺字、字体替换、失效引用以及超宽的公式和代码。
 
 <details>
@@ -206,7 +210,7 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 
 - **页面**支持 A4、A3、Letter 和横向，可按毫米调整四边页边距或联动四边。版心宽度同步到纸张宽度写作区。可选独立封面、带页码的目录及按标题级别另起一页。
 - **文字**提供中英文字体、正文字号、标题比例、行距、段前段后距、首行缩进、对齐方式和紧凑表格。使用「还原此样式」回到内置设置。
-- **文档**可以填写题名、作者、日期和简短页眉页脚，选择页码位置、隐藏首页页码、压缩大图。压缩适合限制上传体积的场景，默认保留原图清晰度。
+- **文档**可以填写题名、作者、日期和简短页眉页脚，选择页码位置及图片质量。默认保留原图。轻量为 150 ppi，标准为 192 ppi，印刷为 300 ppi，印刷档的大幅 PNG 按 450 ppi 处理。矢量图表保持原样。
 - **预设**允许新建、更新、复制、改名、删除及导入导出 JSON。共享预设仅包含版式与字体。每份文稿的排版偏好按路径保存在本机，Markdown 保持可移植。
 
 </details>
@@ -227,7 +231,7 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 <details>
 <summary><b>添加脚注、图片、题注和交叉引用</b></summary>
 
-- 写 `说明[^note]`，在独立段落写 `[^note]: 注释内容`。脚注集中在文末，同一条注释可多次引用，点击回链返回正文。
+- 写 `说明[^note]`，在独立段落写 `[^note]: 注释内容`。Academic 默认将脚注放在首次引用页底，Original 默认集中在文末。可在「智能分页」切换。过长或包含表格、图片等复杂内容的注释可能留在文末。
 - 图片可写 `![图：观测结果 {#fig:result}|left|280](images/result.png)`。对齐支持 `left`、`center`、`right`，末尾数字指定显示宽度。同段并列两张图片即可对照。表格前可独立写 `表：统计结果 {#tbl:stats}`。已有图号、表号保留。
 - 标题可写 `## 结果 {#sec:result}`，独立公式可在结束符之前加 `\label{eq:energy}`。正文用 `[@sec:result]`、`[@page:sec:result]`、`[@fig:result]`、`[@tbl:stats]` 或 `[@eq:energy]` 引用。页码在分页完成后填入。
 - Academic 可把文首唯一的一级标题作为题名，随后放置斜体副标题、以「作者：」开头的署名，以及以 `**摘要**`、`**关键词**`、`**Abstract**`、`**Keywords**` 开头的段落。参考文献保留作者提供的列表顺序。
@@ -236,7 +240,7 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 
 ## 保存与分享
 
-按 <kbd>⌘S</kbd> 保存原始 Markdown。打开 **文件 → 排版与导出 → 文档**，可让已命名的文稿在停笔后自动保存。检测到其他程序修改了文件，SunPig 会暂停自动保存。意外退出后，可将草稿恢复为独立副本。
+按 <kbd>⌘S</kbd> 保存原始 Markdown。打开 **SunPig Markdown → 设置…**，可让已命名的文稿在停笔后自动保存。检测到其他程序修改了文件，SunPig 会暂停自动保存。意外退出后，可将草稿恢复为独立副本。
 
 - **给读者看。** 导出 PDF 保留分页，或选择 **文件 → 导出离线网页**，生成包含图片、图表和公式资源的单个 HTML 文件。
 - **交给同伴继续写。** 选择 **文件 → 导出文稿包**，将 Markdown、文中引用的图片和图表数据放入新文件夹。普通附件可以一并带上。
@@ -280,7 +284,7 @@ Academic 默认开启封面和目录。文稿包含摘要时，[封面](docs/rea
 <details>
 <summary><b>只使用 Codex 时，如何单独安装或升级插件？</b></summary>
 
-随附技能和独立插件任选一种。下载发行版中的 `SunPig-Codex-版本号.zip`，或运行 `make codex-plugin` 生成 `build/SunPig-Codex.zip`。解压后把整个 `SunPig-Codex` 文件夹保存在固定位置，保留其中的隐藏目录 `.agents`。
+随附技能和独立插件任选一种。下载 [SunPig-Codex-1.2.0.zip](https://github.com/HighsunYvY/SunPig-Markdown/releases/download/26K7EB/SunPig-Codex-1.2.0.zip)，或运行 `make codex-plugin` 生成 `build/SunPig-Codex.zip`。解压后把整个 `SunPig-Codex` 文件夹保存在固定位置，保留其中的隐藏目录 `.agents`。
 
 使用支持 `codex plugin` 的 Codex CLI，打开终端，进入该文件夹的上一级目录，执行以下命令。
 
