@@ -1,7 +1,7 @@
 import Foundation
 
 struct GapCheck: Decodable {
-    struct Page: Decodable { let top, bottom, header, line: Int; let generated: Bool }
+    struct Page: Decodable { let top, bottom, header, reserve, line: Int; let generated: Bool }
     struct Item: Decodable {
         let top, bottom, line: Int
         let forced, fixed, heading, paragraph: Bool
@@ -22,19 +22,26 @@ struct GapCheck: Decodable {
         var cursor = 0, notices = [Int:Issue]()
         for i in slices.indices.dropLast() {
             let page = slices[i], next = slices[i+1]
-            let limit = page.top + height - page.header
+            let limit = page.top + height - page.header - page.reserve
             let unused = Double(limit - page.bottom) / Double(height)
-            guard unused > 0.3, !page.generated, !next.generated else { continue }
+            guard unused > 0.18, !page.generated, !next.generated else { continue }
             while cursor < blocks.count && blocks[cursor].bottom <= next.top { cursor += 1 }
             if cursor > 0 && blocks[cursor-1].fixed { continue }
             for j in cursor..<blocks.count {
                 let el = blocks[j]
                 if el.top >= next.bottom || el.top > limit || (el.top >= next.top && el.forced) || el.fixed { break }
-                var tip = el.bottom > limit ? el.reason ?? tips[el.kind ?? ""] : nil
+                // A measured block that fits without its notes can still
+                // require the next page. Keep it with its first reference.
+                let constrained = el.reason != nil || el.kind == "here" || el.group != nil
+                var tip = el.bottom > limit && (constrained || unused > 0.3) ? el.reason ?? tips[el.kind ?? ""] : nil
+                if next.reserve > 0 && el.bottom <= limit && el.bottom + next.reserve > limit &&
+                    el.top >= next.top && el.bottom == next.bottom {
+                    tip = "正文与引用脚注需同页，可精简脚注或改用文末注释"
+                }
                 if let group = el.group, (j == 0 || blocks[j-1].group != group), el.top >= next.top {
                     var end = j
                     while end+1 < blocks.count && blocks[end+1].group == group { end += 1 }
-                    if end > j && blocks[end].bottom > limit && blocks[end].bottom <= next.bottom { tip = "可解除同页限制" }
+                    if end > j && blocks[end].bottom > limit && blocks[end].bottom <= next.bottom { tip = "同页段落需要整体移到下一页，可缩小同页范围" }
                 }
                 if let tip, el.line > 0 {
                     let line = el.top < next.top ? max(next.line, el.line) : el.line

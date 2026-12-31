@@ -22,7 +22,6 @@ type PrintFormat = {
   autoLandscape?: boolean;
   minimumLines?: 2 | 3;
   floatFigures?: boolean;
-  balancePages?: boolean;
   pageNotes?: boolean;
 };
 export type PDFLayout = {

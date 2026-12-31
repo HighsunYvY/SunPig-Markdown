@@ -17,7 +17,7 @@ function whitespace(article:HTMLElement,slices:Slice[],height:number,origin:numb
   let manual=false;
   for (const el of article.children) {
     if (!(el instanceof HTMLElement)) continue;
-    if (el.matches(".pdf-page-note,[data-wide]")) continue;
+    if (el.matches(".pdf-page-note")) continue;
     if (el.matches(".pdf-break")) { manual = true; continue; }
     const rect = el.getBoundingClientRect();
     const top = Math.round(rect.top - origin), bottom = Math.round(rect.bottom - origin);
@@ -31,7 +31,8 @@ function whitespace(article:HTMLElement,slices:Slice[],height:number,origin:numb
     manual=false;
   }
   return compute<{line:number;message:string}[]>("gaps",{height,blocks,
-    slices:slices.map(s=>({...s,header:headerHeight(s.header) + (s.footer ?? 0)+(s.reserve??0),generated:!!s.generated || !!s.limit}))});
+    slices:slices.map(s=>({top:s.top,bottom:s.bottom,line:s.line,header:headerHeight(s.header)+(s.footer??0),
+      reserve:s.reserve??0,generated:!!s.generated || !!s.limit || !!s.kind && s.kind!=="body"}))});
 }
 
 // Inspect the decoded print DOM and the exact cuts sent to Quartz. External

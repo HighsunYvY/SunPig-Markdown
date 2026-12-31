@@ -1,6 +1,6 @@
 import Foundation
 
-/// A session owns one solver. Only geometry and costs survive between passes.
+/// A session owns one solver. Only geometry and break decisions survive between passes.
 /// Page starts refer to the incoming pieces, so edits to source line numbers
 /// and changes to the absolute position of a repeated header need no cache key.
 struct PageSolver {
@@ -18,14 +18,10 @@ struct PageSolver {
 
     struct Input {
         let height: Int
-        let academic: Bool
         let pieces: [Piece]
-        var balance = 0.0
 
-        init(height: Int, academic: Bool, pieces: [Piece], balance: Double = 0) {
-            self.balance = balance
+        init(height: Int, pieces: [Piece]) {
             self.height = height
-            self.academic = academic
             self.pieces = pieces
         }
 
@@ -34,14 +30,12 @@ struct PageSolver {
         init(_ message: String) throws {
             struct Payload: Decodable {
                 let height: Int32
-                let academic: Bool
                 let pieces: [Int32]
             }
             let data = try JSONDecoder().decode(Payload.self, from: Data(message.utf8))
             let values = data.pieces
             guard data.height > 0, values.count.isMultiple(of: 5) else { throw Failure.invalid }
             height = Int(data.height)
-            academic = data.academic
             var parsed = [Piece]()
             parsed.reserveCapacity(values.count / 5)
             for i in stride(from: 0, to: values.count, by: 5) {
@@ -59,118 +53,108 @@ struct PageSolver {
 
     enum Failure: Error { case invalid, noRoom }
 
-    struct Result {
+    static let keep = 10_000
+
+    struct Rank: Codable, Comparable {
+        var broken = 0, pages = 0, shortRows = 0
+
+        static func < (lhs: Rank, rhs: Rank) -> Bool {
+            (lhs.broken, lhs.pages, lhs.shortRows) < (rhs.broken, rhs.pages, rhs.shortRows)
+        }
+    }
+
+    struct Result: Encodable {
         let starts: [Int]
-        let score: Double
+        let rank: Rank
     }
 
     private struct Cache {
         let input: Input
-        let cost: [Double]
-        let parent: [Int]
+        let ranks: [Rank]
+        let next: [Int]
     }
     private var last: Cache?
 
     mutating func solve(_ input: Input) throws -> Result {
         try Task.checkCancellation()
-        let pieces = input.pieces, n = pieces.count, height = input.height
+        let pieces = input.pieces, n = pieces.count
         guard n > 0 else {
             last = nil
-            return Result(starts: [], score: 0)
+            return Result(starts: [], rank: Rank())
         }
 
-        let lastFill = input.academic ? 0.48 : 0.36
-        let precision = 100_000.0
-        var cost = [Double](repeating: .infinity, count: n + 1)
-        var parent = [Int](repeating: 0, count: n + 1)
-        cost[0] = 0
-
-        // The following piece decides whether an end is scored like a last page.
-        let old = last?.input.height == height && last?.input.academic == input.academic && last?.input.balance == input.balance ? last : nil
-        let previous = old?.input.pieces ?? []
-        let m = previous.count
-        var prefix = 0, suffix = n
+        // Solve suffixes first. Among equally safe, equally short routes,
+        // the latest end wins here, before any later page is considered.
+        var ranks = Array(repeating: Rank(broken: Int.max), count: n + 1)
+        var next = Array(repeating: n, count: n)
+        ranks[n] = Rank()
+        var suffix = n, prefix = 0
+        let old = last?.input.height == input.height ? last : nil
         if let old {
-            while prefix < min(n, m), pieces[prefix] == previous[prefix],
-                  (prefix + 1 == m || previous[prefix + 1].forced) ==
-                  (prefix + 1 == n || pieces[prefix + 1].forced) {
-                prefix += 1
-                cost[prefix] = old.cost[prefix]
-                parent[prefix] = old.parent[prefix]
-            }
-            let offset = pieces[n - 1].bottom - previous[m - 1].bottom
-            while suffix > max(prefix, n - m),
-                  pieces[suffix - 1].matches(previous[suffix - 1 + m - n], shiftedBy: offset) {
+            let prior = old.input.pieces, shift = prior.count - n
+            let offset = pieces[n-1].bottom - prior[prior.count-1].bottom
+            while suffix > max(0, -shift) &&
+                    pieces[suffix-1].matches(prior[suffix-1+shift], shiftedBy: offset) {
                 suffix -= 1
+                ranks[suffix] = old.ranks[suffix+shift]
+                next[suffix] = old.next[suffix+shift] - shift
+            }
+            while prefix < min(suffix, prior.count), pieces[prefix] == prior[prefix] {
+                prefix += 1
             }
         }
 
-        // References reserve their notes only once, on the first citing page.
-        var notes = [0]
-        for p in pieces { notes.append(notes.last! + p.reserve) }
-        func fill(_ a: Int, _ b: Int) -> Double {
-            let p = pieces[a], last = pieces[b-1]
-            let used = last.bottom-p.top + p.header + last.footer + notes[b]-notes[a]
-            return Double(used) / Double(p.limit > 0 ? p.limit : height)
-        }
-        var stable = n + 1, delta = Double.nan
-        for end in (prefix + 1)..<(n + 1) {
+        var stableEnd = prefix
+        for start in (0..<suffix).reversed() {
             try Task.checkCancellation()
-            let bottom = pieces[end - 1].bottom
-            let final = end == n || pieces[end].forced
-            // Look back one page. Descending order and strict comparison
-            // select the same boundary on ties as the reference renderer.
-            for start in stride(from: end - 1, through: 0, by: -1) {
-                let first = pieces[start]
-                let body = bottom - first.top
-                if body > height { break }
-                let ratio = fill(start,end)
-                if ratio <= 1 && !first.joined && cost[start].isFinite {
-                    let slack = max(0, (final && first.limit == 0 ? lastFill : 1) - ratio)
-                    var penalty = start == 0 || first.forced ? 0 : first.penalty
-                    // A short intermediate slice can occur far from either table edge.
-                    if first.header > 0 && pieces[end-1].footer > 0 && end-start <= 2 {
-                        penalty += end-start == 1 ? 850 : 180
+            let first = pieces[start]
+            let height = first.limit > 0 ? first.limit : input.height
+            var reserved = first.header
+            for end in (start+1)...n {
+                let tail = pieces[end-1]
+                reserved += tail.reserve
+                let used = tail.bottom - first.top + reserved
+                if used > height { break }
+                // The continuation footer disappears on the last table row.
+                let forced = end == n || pieces[end].forced
+                if used + tail.footer <= height && (forced || !pieces[end].joined) && ranks[end].broken != Int.max {
+                    var rank = ranks[end]
+                    rank.pages += 1
+                    if !forced {
+                        let penalty = pieces[end].penalty
+                        if penalty >= Self.keep { rank.broken += 1 }
+                        else { rank.shortRows += penalty }
                     }
-                    var base = 1400.0 + (final && first.limit == 0 ? 2800.0 : 1100.0) * slack * slack
-                    if start > 0 && !first.forced && input.balance > 0 {
-                        let delta = abs(ratio - fill(parent[start],start))
-                        let excess = max(0,delta - (final ? 0.34 : 0.08))
-                        base += input.balance * excess * excess
+                    if first.header > 0 && tail.footer > 0 && end-start <= 2 {
+                        rank.shortRows += 3 - (end-start)
                     }
-                    let score = cost[start] + ((base + Double(penalty)) * precision).rounded()
-                    if score < cost[end] {
-                        cost[end] = score
-                        parent[end] = start
+                    if rank <= ranks[start] {
+                        ranks[start] = rank
+                        next[start] = end
                     }
                 }
-                if first.forced { break }
+                if forced { break }
             }
 
-            // Reuse a translated tail only after every possible predecessor
-            // has the same cost delta, or at a mandatory page boundary.
-            let prior = end + m - n
-            if let old, input.balance == 0, end >= suffix, end < n, prior > 0, cost[end].isFinite, old.cost[prior].isFinite {
-                let change = cost[end] - old.cost[prior]
-                if change != delta { stable = end; delta = change }
-                if pieces[end].forced || (stable < end && pieces[end].bottom - pieces[stable - 1].top > height) {
-                    for j in (end + 1)...n {
-                        parent[j] = old.parent[j + m - n] + n - m
-                        cost[j] = old.cost[j + m - n] + delta
-                    }
+            // A late edit can stop propagating once every reachable next
+            // start has the old rank. Keep the new decisions in that window.
+            if let old, start < prefix, start > 0 {
+                if ranks[start] != old.ranks[start] { stableEnd = start }
+                else if first.forced || pieces[stableEnd-1].bottom - pieces[start-1].top > input.height {
+                    ranks[..<start] = old.ranks[..<start]
+                    next[..<start] = old.next[..<start]
                     break
                 }
             }
         }
-        guard cost[n].isFinite else { throw Failure.noRoom }
-        var starts = [Int]()
-        var end = n
-        while end > 0 {
-            end = parent[end]
-            starts.append(end)
+        guard ranks[0].broken != Int.max else { throw Failure.noRoom }
+        var starts = [Int](), start = 0
+        while start < n {
+            starts.append(start)
+            start = next[start]
         }
         try Task.checkCancellation()
-        last = Cache(input: input, cost: cost, parent: parent)
-        return Result(starts: starts.reversed(), score: cost[n] / precision)
+        last = Cache(input: input, ranks: ranks, next: next)
+        return Result(starts: starts, rank: ranks[0])
     }
 }

@@ -10,7 +10,6 @@ enum LayoutStrategy: String, Codable {
     case balanced, compact, strict, publication
     var lines: Int { self == .strict || self == .publication ? 3 : 2 }
     var budget: Int { self == .strict ? 14 : self == .compact ? 36 : 27 }
-    var balance: Double { self == .publication ? 620 : self == .compact ? 115 : 320 }
     var window: Int { self == .publication ? 5 : 3 }
 }
 
@@ -20,7 +19,7 @@ struct PageMeasurements: Decodable {
     var strategy: LayoutStrategy?
     var minimumLines: Int?
     var paragraphLines: Int { minimumLines.flatMap { (2...3).contains($0) ? $0 : nil } ?? policy.lines }
-    var balancePages, floatFigures: Bool?
+    var floatFigures: Bool?
     var policy: LayoutStrategy { strategy ?? .balanced }
     struct Row: Decodable {
         let band: Band
@@ -37,17 +36,14 @@ struct PageMeasurements: Decodable {
         let manual, keepNext, movable, plain, blocked, multiline: Bool
         let continued: Bool?
         let prose: String?
-        var related: Bool {
-            linked == true || (prose ?? "").stripped.hasPattern(
+        var mayPass: Bool {
+            movable && !(prose ?? "").stripped.hasPattern(
                 #"(?i)(?:[上下本该两见如从据由]图|图中|对照图|对比图|如下所示|图\s*\d|fig(?:ure)?s?[. ]?\d|figure (?:above|below)|as shown|shown below)"#)
         }
-        var mayPass: Bool { movable && !related }
         let media: Media?
         var flex: Double?
         var tableLabel: String?
-        let lead: Double?
         var limit: Int?
-        var linked: Bool?
     }
     struct Slice: Encodable {
         var top, bottom: Int
@@ -64,7 +60,6 @@ struct PageMeasurements: Decodable {
     let height, pass: Int
     let academic, placements, compact: Bool
     let seen: [Int]
-    static let keep = 10_000
 
     private struct Fragment {
         var top, bottom, line, penalty: Int
@@ -89,7 +84,7 @@ struct PageMeasurements: Decodable {
 
     private func fragments() throws -> [Fragment] {
         var pieces = [Fragment]()
-        let keep = Self.keep
+        let keep = PageSolver.keep
         var limit = height, noteIndex = 0
         let notes = self.notes ?? []
         var group: String?, groupStart = 0, forced = false, keepNext = false
@@ -97,7 +92,8 @@ struct PageMeasurements: Decodable {
             guard group != nil, end > groupStart + 1 else { return }
             let first = pieces[groupStart]
             let reserve = pieces[groupStart..<end].reduce(0) { $0 + $1.reserve }
-            guard pieces[end-1].bottom - first.top + (first.header?.size ?? 0) + pieces[end-1].footer + reserve <= height else { return }
+            let used = pieces[end-1].bottom - first.top + (first.header?.size ?? 0) + pieces[end-1].footer + reserve
+            guard used <= (first.limit > 0 ? first.limit : height) else { return }
             for i in groupStart+1..<end { pieces[i].joined = true }
         }
         func add(_ bounds: Band, _ source: Int, _ ink: [[Double]]?, _ kind: String,
@@ -105,7 +101,6 @@ struct PageMeasurements: Decodable {
             let room = limit - (header?.size ?? 0) - (header?.continuation == nil ? 0 : 20)
             guard room > 0 else { throw PageSolver.Failure.noRoom }
             let code = kind == "code", item = kind == "list" || kind == "quote"
-            let inside = (code ? 45 : 18) + (bounds.size * 4 < height ? 75 : 0)
             var top = bounds.top, line = source, penalty = initial
             func segment(_ bottom: Int) throws {
                 while top < bottom {
@@ -122,7 +117,7 @@ struct PageMeasurements: Decodable {
                     }
                     pieces.append(piece)
                     top = end
-                    penalty = inside
+                    penalty = 0
                 }
             }
             if let ink, ink.count > 1 {
@@ -138,35 +133,26 @@ struct PageMeasurements: Decodable {
                     line = Int(rows[i][2])
                     let minimum = kind == "p" ? paragraphLines : 2
                     let single = i < minimum || rows.count - i < minimum
-                    let boundary = code ? gap > 17 : rows[i-1][2] != rows[i][2]
+                    let boundary = rows[i-1][2] != rows[i][2]
                     let exposed = item && !boundary && (single || rows[i-2][2] != rows[i][2] || rows[i+1][2] != rows[i][2])
-                    penalty = (single && !(item && boundary)) || exposed ? keep : boundary ? 8 : inside
+                    let wrappedCode = code && !boundary && gap <= 17
+                    penalty = (single && !(item && boundary)) || exposed || wrappedCode ? keep : 0
                 }
             }
             try segment(bounds.bottom)
         }
 
-        for (index, block) in blocks.enumerated() {
+        for block in blocks {
             limit = block.limit ?? height
             let bounds = block.band, first = pieces.count
-            var penalty = keepNext ? keep : block.kind == "rule" ? 180 : 0
-            if penalty == 0, let lead = block.lead, lead <= 75,
-               ["figure","math","code","table","list"].contains(block.kind) { penalty = 55 }
-            if index > 0 && block.kind == "figure" && blocks[index-1].related { penalty = max(penalty, 250) }
-            if penalty == 0 && index > 0 && block.kind == "p" {
-                if blocks[index-1].kind == "math" { penalty = 30 }
-                if blocks[index-1].kind == "figure" && block.plain {
-                    if block.related { penalty = 320 }
-                    else if bounds.size < height/7 { penalty = 80 }
-                }
-            }
+            let penalty = keepNext ? keep : 0
             if let rows = block.rows, let row = rows.first, row.band.top > bounds.top,
                (row.band.top - bounds.top) * 2 < height {
                 let header = Band(top: bounds.top, bottom: row.band.top,
                                   continuation: academic ? block.tableLabel : nil)
                 for (i, row) in rows.enumerated() {
                     let shortest = min(i, rows.count - i)
-                    let cost = shortest == 1 ? 850 : shortest == 2 && rows.count >= 6 ? (policy.lines == 3 ? 520 : 180) : 15
+                    let cost = shortest == 1 ? 2 : shortest == 2 && rows.count >= 6 ? 1 : 0
                     try add(row.band, row.line, nil, "row", i == 0 ? penalty : cost, header: header)
                 }
                 if pieces.count > first {
@@ -178,15 +164,14 @@ struct PageMeasurements: Decodable {
                 }
             } else if let panels = block.panels, panels.count > 1, block.group == nil,
                       block.placement == nil || block.placement == "auto" {
-                // Never cut through either column in a paired grid. A small
-                // cost keeps the group intact unless a real page gap is saved.
+                // Only split between complete rows of independently captioned panels.
                 var edge = panels[0].bottom, start = bounds.top, cost = penalty
                 for panel in panels.dropFirst() {
                     if panel.top > edge && edge > start && panel.top < bounds.bottom {
                         let cut = edge + (panel.top-edge)/2
                         try add(Band(top:start,bottom:cut),block.line,nil,"panel",cost)
                         start = cut
-                        cost = 70
+                        cost = 0
                     }
                     edge = max(edge,panel.bottom)
                 }
@@ -195,7 +180,7 @@ struct PageMeasurements: Decodable {
                 try add(bounds, block.line, block.ink, block.kind, penalty)
             }
             if pieces.count == first { continue }
-            let manual = block.manual || forced
+            let manual = block.manual || forced || (first > 0 && pieces[first-1].limit != pieces[first].limit)
             if group != block.group || manual {
                 finishGroup(first)
                 groupStart = first
@@ -219,13 +204,13 @@ struct PageMeasurements: Decodable {
 
     struct Plan: Encodable {
         var slices: [Slice]
-        let cost: Double
+        let rank: PageSolver.Rank
+        let progress: [Int]
         var moves = [Action]()
         var trials = [[Action]]()
         var pinned: [Slice]?
         var continuations = [Continuation]()
         var gaps = [Adjustment]()
-        var stretch = [Adjustment]()
         var bottom = [Adjustment]()
         var tail: String?
     }
@@ -245,12 +230,18 @@ struct PageMeasurements: Decodable {
                       && (block.panels?.allSatisfy(valid) ?? true)
               }) else { throw PageSolver.Failure.invalid }
         let pieces = try fragments()
-        let solution = try solver.solve(.init(height: height, academic: academic, pieces: pieces.map(\.piece),
-            balance: balancePages == true ? policy.balance : 0))
+        let solution = try solver.solve(.init(height: height, pieces: pieces.map(\.piece)))
+        var progress = [Int](), consumed = 0
         var slices = solution.starts.enumerated().map { page, start in
             let end = page+1 < solution.starts.count ? solution.starts[page+1] : pieces.count
             let first = pieces[start]
-            let reserve = pieces[start..<end].reduce(0) { $0 + $1.reserve }
+            // Exclude elastic margins, repeated headers, footers and page notes.
+            var reserve = 0
+            for piece in pieces[start..<end] {
+                reserve += piece.reserve
+                consumed += piece.bottom - piece.top
+            }
+            progress.append(consumed)
             let footer = pieces[end-1].footer
             return Slice(top:first.top, bottom:pieces[end-1].bottom, line:first.line, header:first.header,
                          footer:footer == 0 ? nil : footer, limit:first.limit == 0 ? nil : first.limit,
@@ -258,7 +249,7 @@ struct PageMeasurements: Decodable {
         }
         if slices.isEmpty { slices.append(.init(top: 0, bottom: 1, line: 1)) }
         if academic { Academic.folios(&slices, blocks) }
-        var result = Plan(slices: slices, cost: solution.score)
+        var result = Plan(slices: slices, rank: solution.rank, progress: progress)
         var batch = [Candidate]()
         var page = 0
         var spaces = Array(repeating: [Adjustment](), count: slices.count)
@@ -273,7 +264,7 @@ struct PageMeasurements: Decodable {
             if block.continued == true, block.kind == "math", block.group == nil,
                (i == 0 || blocks[i-1].continued != true || blocks[i-1].line != block.line),
                page+1 < slices.count, block.band.top > slice.top,
-               height - slice.room > height/5 {
+               height - slice.room >= 24 {
                 var end = i
                 while end+1 < blocks.count && blocks[end].continued == true &&
                     blocks[end+1].kind == "math" && blocks[end+1].line == block.line { end += 1 }
@@ -334,32 +325,22 @@ struct PageMeasurements: Decodable {
         }
         for i in slices.indices.dropLast() where !spaces[i].isEmpty {
             let start = solution.starts[i+1]
-            if pieces[start].force { continue }
+            if pieces[start].force || slices[i].limit != nil || slices[i].generated == true { continue }
             let limit = slices[i].top + height - (slices[i].header?.size ?? 0) - (slices[i].reserve ?? 0)
-            let last = slices.last!.bottom
             let capacity = spaces[i].reduce(0) { $0 + $1.amount }
             let maximum = min(policy.budget, Int(capacity))
-            // Only return space to an already full body page. Preserve
-            // manual breaks, front matter, line height and the last page.
-            let slack = height - slices[i].room
-            if academic && policy != .compact && balancePages == true &&
-                slices[i].generated != true && slack > 2 && slack < height/5 {
-                let extra = min(Double(slack-2), min(10,capacity*0.45))
-                if extra >= 1 {
-                    for space in spaces[i] {
-                        result.stretch.append(.init(index:space.index, amount:-extra*space.amount/capacity))
-                    }
-                }
-            }
-            let tail = !academic && i == slices.count-2 && last > limit && last-limit <= maximum
+            let tailEnd = slices.last!.bottom + (slices[i+1].reserve ?? 0)
+            let tail = !academic && i == slices.count-2 && tailEnd > limit && tailEnd-limit <= maximum
             if tail {
                 result.tail = "available"
                 if !compact { continue }
             }
             var end = start
             while end+1 < pieces.count && !pieces[end+1].force &&
-                    (pieces[end+1].joined || pieces[end+1].penalty >= Self.keep) { end += 1 }
-            let need = (tail ? last : pieces[end].bottom + pieces[end].footer) - limit
+                    (pieces[end+1].joined || pieces[end+1].penalty >= PageSolver.keep) { end += 1 }
+            let target = tail ? pieces.count - 1 : end
+            let extraNotes = pieces[start...target].reduce(0) { $0 + $1.reserve }
+            let need = pieces[target].bottom + pieces[target].footer + extraNotes - limit
             if need > 0 && need <= maximum {
                 let fraction = Double(need) / capacity
                 for space in spaces[i] {

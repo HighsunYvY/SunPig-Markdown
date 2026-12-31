@@ -64,7 +64,7 @@ struct ReportFormat: Codable, Equatable {
         get { minimumLines ?? 0 }
         set { minimumLines = newValue == 0 ? nil : newValue }
     }
-    var autoLandscape, pageNotes, floatFigures, balancePages: Bool?
+    var autoLandscape, pageNotes, floatFigures: Bool?
     var pagination: LayoutStrategy {
         get { strategy ?? .balanced }
         set { strategy = newValue }
@@ -80,10 +80,6 @@ struct ReportFormat: Codable, Equatable {
     var floating: Bool {
         get { floatFigures ?? true }
         set { floatFigures = newValue }
-    }
-    var balancing: Bool {
-        get { balancePages ?? true }
-        set { balancePages = newValue }
     }
     var quality: Int {
         get { compress ? (imagePPI ?? 192) : 0 }

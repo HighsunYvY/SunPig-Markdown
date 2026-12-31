@@ -93,7 +93,7 @@ function decodeFormat(value: unknown): Format | undefined {
     if (typeof value[key] !== typeof format[key as keyof Format]) return;
     Object.assign(format, { [key]: value[key] });
   }
-  for (const key of ["autoLandscape","pageNotes","floatFigures","balancePages"] as const)
+  for (const key of ["autoLandscape","pageNotes","floatFigures"] as const)
     if (typeof value[key] === "boolean") format[key] = value[key];
   if (value.minimumLines===2 || value.minimumLines===3) format.minimumLines=value.minimumLines;
   const s = value.strategy;

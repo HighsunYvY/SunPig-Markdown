@@ -36,7 +36,7 @@ extension PageMeasurements {
         if allowSplit && floatFigures == false { return nil }
         while allowSplit && end+1 < blocks.count {
             let next = blocks[end+1]
-            guard next.kind == "figure", next.group == nil, !next.manual, !next.blocked,
+            guard next.kind == "figure", next.group == nil, next.limit == nil, !next.manual, !next.blocked,
                   next.placement == nil || next.placement == "auto",
                   next.band.bottom - blocks[i].band.top <= height else { break }
             end += 1
@@ -46,7 +46,7 @@ extension PageMeasurements {
         for j in end+1..<blocks.count {
             let block = blocks[j]
             if allowSplit && policy == .strict && count >= 1 { break }
-            guard block.mayPass && !block.manual && (!allowSplit || !block.blocked) else { break }
+            guard block.mayPass && block.group == nil && block.front == nil && block.limit == nil && !block.manual && (!allowSplit || !block.blocked) else { break }
             let used = block.band.bottom - box.bottom
             if used > room {
                 let left = room - (block.band.top - box.bottom)
@@ -87,10 +87,16 @@ extension PageMeasurements {
         guard (block.kind == "figure" || block.kind == "math"), block.group == nil,
               !block.blocked, !block.manual, block.placement != "top" else { return nil }
         let top = slices[page].top
-        if box.top != top {
-            guard i > 0, blocks[i-1].mayPass, !blocks[i-1].blocked, !blocks[i-1].manual,
-                  blocks[i-1].band.top == top, box.top-top < 100 else { return nil }
+        // Include a heading chain or a short lead in the space needed for
+        // this trial. Never pull a chapter or an explicit break backwards.
+        var first = i
+        while first > 0 && blocks[first].band.top > top {
+            let prior = blocks[first-1]
+            guard !prior.manual, !prior.blocked, prior.group == nil, prior.front == nil,
+                  prior.keepNext || (first == i && prior.mayPass && prior.band.size < 100) else { return nil }
+            first -= 1
         }
+        guard blocks[first].band.top == top else { return nil }
         let previous = slices[page-1]
         let room = height - (previous.reserve ?? 0) - (previous.header?.size ?? 0) - (box.top - previous.top)
         guard room >= 24 else { return nil }
@@ -118,7 +124,7 @@ extension PageMeasurements {
                 change.price += 9
                 options.append(change)
             }
-            if Double(room) > Double(height)*0.12, !["here","bottom","part"].contains(block.placement ?? ""),
+            if first == i, (block.placement == nil || block.placement == "auto"),
                let move = fill(i, room, allowSplit: true) { options.append(move) }
         }
         if academic, box.size > room, Double(box.size - room) <= budget {
@@ -132,23 +138,32 @@ extension PageMeasurements {
 
 struct Comparison: Decodable {
     struct Trial: Decodable {
-        let cost: Double
-        let pages: Int
-        let prices: [Double]
+        let rank: PageSolver.Rank
+        let progress: [Int]
+        let price: Double
         let edges: [[Int]]
+
+        func improves(_ other: Trial) -> Bool {
+            if rank != other.rank { return rank < other.rank }
+            // Ignore pixel rounding when collapsed margins change. Only
+            // count material before a break, never the natural final page.
+            for (a, b) in zip(progress.dropLast(), other.progress.dropLast()) {
+                if abs(Double(a) - Double(b)) > 2 { return a > b }
+            }
+            return price < other.price
+        }
     }
-    let cost: Double
-    let pages: Int
+    let base: Trial
     let trials: [Trial]
 
     func winner() -> Int {
-        var best = cost, selected = -1
-        for (index, trial) in trials.enumerated() where trial.pages <= pages {
-            let score = trial.cost + trial.prices.reduce(0,+)
-            if score < best && trial.edges.allSatisfy({ $0.count == 2 && $0[0] <= $0[1] }) {
-                selected = index
-                best = score
-            }
+        var best = base, selected = -1
+        for (index, trial) in trials.enumerated() where trial.rank.pages <= base.rank.pages {
+            guard trial.progress.count == trial.rank.pages,
+                  trial.edges.allSatisfy({ $0.count == 2 && $0[0] <= $0[1] }),
+                  trial.improves(best) else { continue }
+            selected = index
+            best = trial
         }
         return selected
     }

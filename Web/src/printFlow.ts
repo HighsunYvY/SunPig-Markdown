@@ -51,11 +51,10 @@ function landscape(el:HTMLElement, page:Paper) {
 // Carry a directly attached heading onto the wide sheet when it fits.
 function includeHeading(first:HTMLElement, page:Paper, required:number) {
   const title=first.previousElementSibling;
-  if (title instanceof HTMLElement && title.matches("h1,h2,h3,h4,h5,h6") &&
+  if (!first.hasAttribute("data-chapter") && title instanceof HTMLElement && title.matches("h1,h2,h3,h4,h5,h6") &&
       !title.matches("[data-keep-group],[data-front],:has(.footnote-ref)") &&
       title.getBoundingClientRect().height+required+48<page.wideHeight) {
     landscape(title,page);
-    first.dataset.wideFollow="";
   }
 }
 
@@ -98,7 +97,6 @@ function columns(table:HTMLTableElement, page:Paper, ctx:CanvasRenderingContext2
     if (title instanceof HTMLElement && title.matches(".sp-table-caption")) {
       landscape(title,page);
       first=title;
-      table.dataset.wideFollow="";
     }
     includeHeading(first,page,(table.tHead?.offsetHeight??0)+(table.tBodies[0]?.rows[0]?.offsetHeight??0)+80);
   }

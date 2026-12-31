@@ -123,7 +123,9 @@ async function splitDerivation(block: Element, display: HTMLElement, room: numbe
       // number stays with the last fragment, the anchor with the first.
       let cut = previous.best;
       for (const i of parts.preferred) {
-        if (i > previous.best) continue;
+        // A soft displaybreak hint may move the cut back by one legal
+        // row. Hard breaks were already applied by authorBreaks.
+        if (i > previous.best || i < previous.best-1) continue;
         if (i === previous.best) break;
         prefix.innerHTML = renderFormula(begin + body.slice(0,cuts[i][0]) + end,true);
         const preferred = prefix.firstElementChild;

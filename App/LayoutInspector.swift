@@ -200,7 +200,7 @@ private struct LayoutInspector: View {
         }
         Section("智能分页") {
             Picker("排版策略", selection: $settings.format.pagination) {
-                Text("均衡排版").tag(LayoutStrategy.balanced)
+                Text("标准排版").tag(LayoutStrategy.balanced)
                 Text("紧凑排版").tag(LayoutStrategy.compact)
                 Text("学术严谨").tag(LayoutStrategy.strict)
                 Text("出版精排").tag(LayoutStrategy.publication)
@@ -211,7 +211,6 @@ private struct LayoutInspector: View {
                 Text("至少三行").tag(3)
             }
             Toggle("同节图文浮动", isOn: $settings.format.floating)
-            Toggle("均衡相邻页面", isOn: $settings.format.balancing)
             Toggle("超宽内容自动横排", isOn: $settings.format.horizontalPages)
                 .disabled(settings.format.landscape)
             Toggle("脚注置于引用页底", isOn: $settings.format.bottomNotes)

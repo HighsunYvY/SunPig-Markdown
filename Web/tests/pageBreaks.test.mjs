@@ -39,13 +39,12 @@ function romanNumber(value) {
 }
 
 const keep = 10_000;
-const precision = 100_000;
 
 // Prefer at least three rows on either side of a table break. A single
 // row is still legal when the header and the next row cannot fit together.
 function tablePenalty(index, count) {
   const shortest = Math.min(index, count - index);
-  return shortest === 1 ? 850 : shortest === 2 && count >= 6 ? 180 : 15;
+  return shortest === 1 ? 2 : shortest === 2 && count >= 6 ? 1 : 0;
 }
 
 function joinGroup(pieces, from, to, height) {
@@ -56,90 +55,39 @@ function joinGroup(pieces, from, to, height) {
   for (let i = from + 1; i < to; i++) pieces[i].joined = true;
 }
 
-// Find the cheapest route through safe line/row boundaries. For each end
-// point only look back one physical page, including on long documents.
-// A finite keep cost lets an impossible heading chain still make progress.
-// Only retain the last solve, never the source text or a web view. The
-// recurrence depends on geometry, boundary penalties and header height. Line
-// numbers can shift independently and are always read from the new pieces.
-
-function same(a,b,offset=0) {
-  return a.top-b.top===offset && a.bottom-b.bottom===offset && a.force===b.force &&
-    a.joined===b.joined && a.penalty===b.penalty && size(a.header)===size(b.header);
-}
-function pageBreaks(pieces, height, cache, lastFill = 0.36) {
-  const n = pieces.length;
-  if (!n) {
-    if(cache) {cache.last=undefined;cache.reused=0;cache.score=0;}
-    return [{top: 0, bottom: 1, line: 1}];
+// Independent forward search compares whole break sequences. The Swift
+// solver works backwards and reuses suffixes across edits.
+function pageBreaks(pieces,height,result={}) {
+  const routes=[{broken:0,ends:[],shortRows:0}];
+  function better(a,b) {
+    if (!b) return true;
+    if (a.broken!==b.broken) return a.broken<b.broken;
+    if (a.ends.length!==b.ends.length) return a.ends.length<b.ends.length;
+    if (a.shortRows!==b.shortRows) return a.shortRows<b.shortRows;
+    const i=a.ends.findIndex((v,i)=>v!==b.ends[i]);
+    return i>=0 && a.ends[i]>b.ends[i];
   }
-  const cost = new Float64Array(n + 1).fill(Infinity);
-  const parent = new Int32Array(n + 1);
-  cost[0] = 0;
-  const old=cache?.last?.height===height && cache.last.lastFill===lastFill ? cache.last : undefined;
-  const previous=old?.pieces ?? [], m=previous.length;
-  let prefix=0,suffix=n;
-  if(old && m) {
-    // The next piece decides whether this end is a forced end.
-    while(prefix<Math.min(m,n) && same(pieces[prefix],previous[prefix]) &&
-      (prefix+1===m || !!previous[prefix+1]?.force)===(prefix+1===n || !!pieces[prefix+1]?.force))prefix++;
-    parent.set(old.parent.subarray(0,prefix+1));
-    cost.set(old.cost.subarray(0,prefix+1));
-    const offset=pieces[n-1].bottom-previous[m-1].bottom;
-    while(suffix>prefix && suffix>n-m && same(pieces[suffix-1],previous[suffix-1+m-n],offset))suffix--;
-  }
-  let reused=prefix,stable=n+1,delta=NaN;
-  for (let end = prefix+1; end <= n; end++) {
-    const bottom = pieces[end - 1].bottom;
-    const isLast = end === n || pieces[end].force;
-    for (let start = end - 1; start >= 0; start--) {
-      const first = pieces[start];
-      const body = bottom - first.top;
-      if (body > height) break;
-      const used = body + size(first.header);
-      if (used <= height && !first.joined) {
-        // Balance consecutive sheets, easing off once the last page has a
-        // substantial paragraph. Avoid a nearly full page and a two-line tail.
-        const slack = Math.max(0, (isLast ? lastFill : 1) - used / height);
-        // Fixed point makes equal-cost comparisons stable across a moved suffix.
-        const score = cost[start] + Math.round(precision*(1400 + (isLast ? 2800 : 1100) * slack * slack +
-          (first.force || !start ? 0 : first.penalty)));
-        if (score < cost[end]) {
-          cost[end] = score;
-          parent[end] = start;
-        }
+  for (let end=1;end<=pieces.length;end++) {
+    for (let start=end-1;start>=0;start--) {
+      const p=pieces[start], body=pieces[end-1].bottom-p.top, prev=routes[start];
+      if (body>height) break;
+      if (prev && body+size(p.header)<=height && (!p.joined || p.force || !start)) {
+        const penalty=start && !p.force ? p.penalty : 0;
+        const route={broken:prev.broken+Number(penalty>=keep),ends:[...prev.ends,end],
+          shortRows:prev.shortRows+(penalty<keep?penalty:0)};
+        if (better(route,routes[end])) routes[end]=route;
       }
-      if (first.force) break;
-    }
-    if(old && end>=suffix && end<n && end+m-n>0 && Number.isFinite(cost[end])) {
-      const change=cost[end]-old.cost[end+m-n];
-      if(change!==delta) {stable=end;delta=change;}
-      // Every possible predecessor on the next page must be in the matching
-      // window with the SAME cost offset. Only then is reuse exact by induction.
-      if(pieces[end].force || (stable<end && pieces[end].bottom-pieces[stable-1].top>height)) {
-        for(let j=end+1;j<=n;j++) {
-          parent[j]=old.parent[j+m-n]+n-m;
-          cost[j]=old.cost[j+m-n]+delta;
-        }
-        reused+=n-end;
-        break;
-      }
+      if (p.force) break;
     }
   }
-  if (!Number.isFinite(cost[n])) throw new Error("正文区域过小，请调整纸张、页边距或超高内容。");
-  if(cache) {
-    cache.last={height,lastFill,pieces,cost,parent};
-    cache.reused=reused;
-    cache.score=cost[n]/precision;
-  }
-  const pages = [];
-  for (let end = n; end > 0; end = parent[end]) {
-    const {top, line, header} = pieces[parent[end]];
-    const page = {top, bottom: pieces[end - 1].bottom, line};
-    if (header) page.header = header;
-    pages.push(page);
-  }
-  return pages.reverse();
+  const best=routes[pieces.length];
+  if (!best) throw Error("正文区域过小，请调整纸张、页边距或超高内容。");
+  result.rank={broken:best.broken,pages:best.ends.length,shortRows:best.shortRows};
+  if (!pieces.length) return [{top:0,bottom:1,line:1}];
+  return best.ends.map((end,i)=>{
+    const {top,line,header}=pieces[best.ends[i-1]??0];
+    return {top,bottom:pieces[end-1].bottom,line,...(header?{header}:{})};
+  });
 }
 
 // A row is [top, bottom, break-before penalty, optional metadata].
@@ -168,19 +116,18 @@ test("a forced page always wins over a keep preference", () => {
   assert.deepEqual(pages.map(p => p.line), [1, 2]);
 });
 
-test("a short final page borrows lines without increasing the page count", () => {
+test("a short final page leaves the preceding page full", () => {
   const rows = Array.from({length:11}, (_, i) => [i * 10, (i + 1) * 10]);
-  assert.deepEqual(plan(rows).map(size), [80, 30]);
+  assert.deepEqual(plan(rows).map(size), [100, 10]);
 });
 
 test("author groups stay intact if possible, with explicit breaks and oversized groups taking precedence", () => {
   const rows = Array.from({length:7}, (_, i) => ({top:i*20, bottom:(i+1)*20, line:i+1, penalty:0}));
-  const cache = {};
-  const plain = pageBreaks(rows, 100, cache);
+  const plain = pageBreaks(rows, 100);
   const grouped = rows.map(r => ({...r}));
   joinGroup(grouped, 3, 7, 100);
-  assert.deepEqual(pageBreaks(grouped, 100, cache).map(size), [60,80]);
-  assert.deepEqual(pageBreaks(rows, 100, cache), plain);
+  assert.deepEqual(pageBreaks(grouped, 100).map(size), [60,80]);
+  assert.deepEqual(pageBreaks(rows, 100), plain);
   joinGroup(rows, 0, 7, 100);
   assert.deepEqual(pageBreaks(rows, 100), plain);
   rows[4].force = true;
@@ -223,7 +170,7 @@ function* revisions() {
   let seed = 2791;
   const random = n => ((seed = (Math.imul(seed,1664525)+1013904223)>>>0)>>>5)%n;
   const build = () => ({h:8+random(30), gap:random(9), force:!random(50),
-    header:random(5) ? 0 : random(24), penalty:[0,5,35,keep][random(4)]});
+    header:random(5) ? 0 : random(24), penalty:[0,1,2,keep][random(4)]});
   const doc=Array.from({length:320},build);
   for(let iteration=0;iteration<240;iteration++) {
     const index=random(doc.length+1);
@@ -236,16 +183,9 @@ function* revisions() {
       return item;
     });
     const height=iteration%41 ? 140 : 175;
-    yield {pieces, height, academic: iteration >= 120};
+    yield {pieces,height};
   }
 }
-
-test("incremental breaks match a clean solve as edits shift rows, headers and manual breaks", () => {
-  const cache = {};
-  for (const {pieces,height} of revisions()) {
-    assert.deepEqual(pageBreaks(pieces,height,cache), pageBreaks(pieces,height));
-  }
-});
 
 test("native plans are isolated across changes to source geometry and document reloads", async () => {
   let calls = 0;
@@ -277,39 +217,39 @@ test("native plans are isolated across changes to source geometry and document r
 
 // Reference fixtures preserve the first-generation solver input independently
 // of the production protocol, which now accepts raw line and table measurements.
-function layoutRequest(pieces,height,academic) {
-  return JSON.stringify({height,academic,pieces:pieces.flatMap(p=>[
+function layoutRequest(pieces,height) {
+  return JSON.stringify({height,pieces:pieces.flatMap(p=>[
     p.top,p.bottom,p.penalty,size(p.header),(p.force?1:0)|(p.joined?2:0)
   ])});
 }
-function layoutResult(pieces,{starts,score}) {
+function layoutResult(pieces,{starts,rank}) {
   const slices=starts.map((i,k)=>{
     const {top,line,header}=pieces[i], bottom=pieces[(starts[k+1]??pieces.length)-1].bottom;
     return {top,line,bottom,...(header?{header}:{})};
   });
   if (!slices.length) slices.push({top:0,bottom:1,line:1});
-  return {slices,cost:score};
+  return {slices,rank};
 }
 
 // Run the reference revisions in one Swift process so the
 // native solver must also handle edits that reuse the previous layout.
-test("Swift and WebKit agree on page starts, repeated headers and score", {skip: process.platform !== "darwin"}, () => {
+test("Swift and WebKit agree on page starts, repeated headers and rank", {skip: process.platform !== "darwin"}, () => {
   const requests = [...revisions()];
   const tail = [[0,69],[70,83],[85,107]].map(([top,bottom],i) => ({top,bottom,line:i+1,penalty:0}));
   const group = tail.map(p => ({...p}));
   joinGroup(group, 1, 3, 100);
-  requests.push({pieces: tail, height: 100}, {pieces: tail, height: 100, academic: true},
+  requests.push({pieces: tail, height: 100},
     {pieces: group, height: 100}, {pieces: group.map(p => ({...p,line:p.line+6})), height: 100},
     {pieces: [], height: 100});
-  const input = requests.map(({pieces,height,academic=false}) => layoutRequest(pieces,height,academic));
-  input.push(layoutRequest([{top:0,bottom:120,penalty:0,line:1}],100,false), '{"height":100,"pieces":[1,2],"academic":false}');
+  const input = requests.map(({pieces,height}) => layoutRequest(pieces,height));
+  input.push(layoutRequest([{top:0,bottom:120,penalty:0,line:1}],100), '{"height":100,"pieces":[1,2]}');
   const solver = readFileSync(new URL("../../App/LayoutEngine/PageSolver.swift", import.meta.url), "utf8");
   const script = solver + `
 var engine = PageSolver()
 while let message = readLine() {
     do {
         let plan = try engine.solve(PageSolver.Input(message))
-        let bytes = try JSONSerialization.data(withJSONObject: ["starts":plan.starts,"score":plan.score])
+        let bytes = try JSONEncoder().encode(plan)
         print(String(decoding: bytes, as: UTF8.self))
     } catch PageSolver.Failure.noRoom { print("noRoom") }
       catch PageSolver.Failure.invalid { print("invalid") }
@@ -317,20 +257,11 @@ while let message = readLine() {
 `;
   const output = execFileSync("swift", ["-D", "SUNPIG_REFERENCE_TESTS", "-e", script], {input: input.join("\n"), encoding: "utf8"}).trim().split("\n");
   assert.deepEqual(output.splice(requests.length), ["noRoom", "invalid"]);
-  for (const [index, {pieces,height,academic}] of requests.entries()) {
-    const cache = {};
-    const slices = pageBreaks(pieces, height, cache, academic ? 0.48 : 0.36);
-    assert.deepEqual(layoutResult(pieces, JSON.parse(output[index])), {slices,cost:cache.score}, "pass " + index);
+  for (const [index, {pieces,height}] of requests.entries()) {
+    const reference = {};
+    const slices = pageBreaks(pieces, height, reference);
+    assert.deepEqual(layoutResult(pieces, JSON.parse(output[index])), {slices,rank:reference.rank}, "pass " + index);
   }
-});
-
-test("an early edit can converge and reuse the unaffected tail",()=>{
-  const cache={};
-  const rows=Array.from({length:900},(_,i)=>({top:i*30,bottom:i*30+28,line:i+1,penalty:0}));
-  pageBreaks(rows.slice(),300,cache);
-  rows.splice(2,1,{...rows[2],bottom:rows[2].bottom-5});
-  assert.deepEqual(pageBreaks(rows,300,cache),pageBreaks(rows,300));
-  assert.ok(cache.reused>800);
 });
 
 // Exercise the production request protocol against the same Swift worker as Windows.
@@ -481,17 +412,6 @@ test("academic front sheets and body use separate folios without renumbering phy
   assert.equal(plain[0].label, "1");
 });
 
-test("an academic conclusion can borrow a subsection without changing the original layout", () => {
-  const pieces = [
-    {top:0, bottom:69, penalty:0, line:1},
-    {top:70, bottom:83, penalty:0, line:2},
-    {top:85, bottom:107, penalty:0, line:3}
-  ];
-  const cache = {};
-  assert.deepEqual(pageBreaks(pieces, 100, cache).map(p => p.line), [1,3]);
-  assert.deepEqual(pageBreaks(pieces, 100, cache, .48).map(p => p.line), [1,2]);
-});
-
 test("editing a caption or width preserves the image lookup key", {skip:process.platform!=="darwin"}, () => {
   for (const [source, suffix] of [
     ["![图 1][]", "[图 1]"], ["![图 1]", "[图 1]"],
@@ -613,6 +533,69 @@ test("Swift reuses only sheets with matching content, relative geometry and styl
 const block=(top,bottom,props={})=>({band:{top,bottom},kind:"p",line:top+1,manual:false,keepNext:false,
     movable:true,plain:true,blocked:false,multiline:false,...props});
 
+const requestPages=(blocks,settings={})=>"pages:"+JSON.stringify({height:100,academic:true,
+  placements:true,compact:false,pass:0,seen:[],blocks,...settings});
+
+test("all strategies fill earlier pages before short endings and forced breaks",()=>{
+  const rows=Array.from({length:26},(_,i)=>block(i*10,i*10+10,{manual:i===13}));
+  const plans=native(["balanced","compact","strict","publication"].flatMap(strategy=>
+    [true,false].map(academic=>requestPages(rows,{strategy,academic,balancePages:true}))));
+  for (const plan of plans) {
+    assert.deepEqual(plan.slices.map(size),[100,30,100,30]);
+    assert.deepEqual(plan.gaps,[]);
+    assert.ok(!("stretch" in plan));
+  }
+});
+
+test("late cuts protect paragraph ends, wrapped code, list items and attached headings",()=>{
+  const ink=Array.from({length:6},(_,i)=>[20*i+1,20*i+19,1]);
+  const lines=kind=>block(0,120,{kind,ink});
+  const [two,three,code,list,title]=native([
+    requestPages([lines("p")]),requestPages([lines("p")],{strategy:"strict"}),
+    requestPages([block(0,120,{kind:"code",ink:ink.map(([a,b],i)=>[a,b,[1,2,3,3,4,5][i]])})],{height:70}),
+    requestPages([block(0,120,{kind:"list",ink:ink.map(([a,b],i)=>[a,b,i<2?1:2])})],{height:70}),
+    requestPages([block(0,70),block(72,85,{kind:"h2",keepNext:true}),block(86,109)])
+  ]);
+  assert.deepEqual(two.slices.map(size),[80,40]);
+  assert.deepEqual(three.slices.map(size),[60,60]);
+  for (const plan of [code,list]) assert.deepEqual(plan.slices.map(size),[40,40,40]);
+  assert.deepEqual(title.slices.map(size),[70,37]);
+});
+
+test("adjacent landscape blocks share a sheet and footnotes count against tightening",()=>{
+  const [wide,notes,rows]=native([
+    requestPages([block(0,20),block(25,50,{limit:60}),block(52,85,{limit:60}),block(90,110)]),
+    requestPages([block(0,40),block(50,85,{flex:4,plain:false}),block(86,102)],{notes:[{y:90,height:12}]}),
+    requestPages([block(0,320,{kind:"table",tableLabel:"续表",rows:Array.from({length:15},(_,i)=>({
+      band:{top:20+20*i,bottom:40+20*i},line:i+1
+    }))})],{height:162})
+  ]);
+  assert.deepEqual(wide.slices.map(s=>[size(s),s.limit??0]),[[20,0],[60,60],[20,0]]);
+  assert.deepEqual(notes.gaps,[]);
+  assert.equal(notes.slices[1].reserve,12);
+  assert.deepEqual(rows.slices.map(s=>s.bottom),[140,220,320]);
+});
+
+test("only trials that advance real content win, with the earliest change taking priority",()=>{
+  const trial=(progress,price=0,broken=0)=>({rank:{pages:progress.length,broken,shortRows:0},progress,price,edges:[]});
+  const choose=trials=>"winner:"+JSON.stringify({base:trial([70,150,220]),trials});
+  assert.deepEqual(native([
+    choose([trial([70,150,220]),trial([71,149,220]),trial([80,220],0,1)]),
+    choose([trial([70,195,220]),trial([95,140,220],10),trial([95,140,220],5)]),
+    choose([trial([100,160,220]),trial([95,220])])
+  ]),[-1,2,1]);
+});
+
+test("gap hints separate author breaks and reserved space from adjustable images",()=>{
+  const gap=(props={},reserve=0)=>"gaps:"+JSON.stringify({height:100,
+    blocks:[{line:9,top:80,bottom:140,kind:"here",heading:false,paragraph:false,fixed:false,forced:false,...props}],
+    slices:[{line:1,top:0,bottom:76,header:0,reserve,generated:false},
+      {line:9,top:80,bottom:140,header:0,reserve:0,generated:false}]});
+  const [issue,manual,note,fixed]=native([gap(),gap({forced:true}),gap({},15),gap({fixed:true})]);
+  assert.match(issue[0].message,/24%.*原位/);
+  for (const result of [manual,note,fixed]) assert.deepEqual(result,[]);
+});
+
 test("desktop layout protocol handles page constraints, math, figures, statistics and academic numbering", {skip:process.platform!=="darwin"}, ()=>{
   const requests=[];
   function send(key,payload) {requests.push(key+":"+JSON.stringify(payload));}
@@ -622,9 +605,9 @@ test("desktop layout protocol handles page constraints, math, figures, statistic
     band:{top:12+15*i,bottom:27+15*i},line:i+2
   }))})]});
   send("pages",{...pages,blocks:[block(0,50),block(55,132,{kind:"figure",movable:false,plain:false}),block(138,158)]});
-  send("winner",{cost:100,pages:2,trials:[
-    {cost:10,pages:3,prices:[],edges:[]},{cost:40,pages:2,prices:[5],edges:[[8,9]]},
-    {cost:20,pages:2,prices:[1],edges:[[10,9]]}]});
+  const trial=(progress,edges=[])=>({rank:{pages:progress.length,broken:0,shortRows:0},progress,price:0,edges});
+  send("winner",{base:trial([50,135]),trials:[
+    trial([100,130,135]),trial([90,135],[[8,9]]),trial([100,135],[[10,9]])]});
   send("media",[{width:180,height:100,extra:0,zoom:1,room:91,plot:true,fixed:false}]);
   send("equation",{source:String.raw`\begin{aligned}a&=1\\b&=\begin{matrix}1\\2\end{matrix}\\c&=3\\d&=4\end{aligned}\tag{9}`,
     room:120,size:240,height:400,extra:2,zoom:1});
@@ -704,13 +687,11 @@ test("mixed paper sizes reserve notes on the page containing their first referen
   const wide=block(156,588,{kind:"table",manual:true,plain:false,limit:190,tableLabel:"表 1（续）",
     rows:Array.from({length:10},(_,i)=>({band:{top:188+40*i,bottom:228+40*i},line:i+2}))});
   const float=[block(0,180),block(190,365,{kind:"figure",plain:false,movable:false}),block(374,430)];
-  const [mixed,notes,disabled,reference,balanced,compact]=native([
+  const [mixed,notes,disabled,reference]=native([
     pages([prose[0],wide,block(590,790,{manual:true})]),
     pages(prose,{notes:[{y:215,height:38},{y:252,height:23}]}),
     pages(float,{floatFigures:false}),
-    pages([...float.slice(0,2),{...float[2],prose:"从图中可以判断实验结果。"}]),
-    pages([prose[0],block(165,261,{flex:4,plain:false}),block(270,438)],{balancePages:true}),
-    pages([prose[0],block(165,261,{flex:4,plain:false}),block(270,438)],{balancePages:true,strategy:"compact"})
+    pages([...float.slice(0,2),{...float[2],prose:"从图中可以判断实验结果。"}])
   ]);
   assert.equal(mixed.slices[0].limit,undefined);
   assert.equal(mixed.slices.at(-1).limit,undefined);
@@ -722,8 +703,6 @@ test("mixed paper sizes reserve notes on the page containing their first referen
   assert.deepEqual(notes.slices.map(s=>[s.top,s.reserve??0]),[[0,0],[156,61]]);
   assert.deepEqual(disabled.trials,[]);
   assert.deepEqual(reference.trials,[]);
-  assert.ok(balanced.stretch.some(s=>s.amount<0));
-  assert.deepEqual(compact.stretch,[]);
 });
 
 test("equation rows balance measured bases without splitting a fraction",()=>{

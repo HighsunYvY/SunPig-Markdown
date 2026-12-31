@@ -338,13 +338,12 @@ export class Report {
         })), row("方向", orientation)),
       group("智能分页",
         row("排版策略", select(f.strategy ?? "balanced", {
-          balanced:"均衡排版",compact:"紧凑排版",strict:"学术严谨",publication:"出版精排"
+          balanced:"标准排版",compact:"紧凑排版",strict:"学术严谨",publication:"出版精排"
         }, v => { f.strategy = v as Format["strategy"]; this.update(); })),
         row("跨页段落两端", select(String(f.minimumLines ?? 0), {
           "0":"跟随策略","2":"至少两行","3":"至少三行"
         }, v => { f.minimumLines = v==="2" ? 2 : v==="3" ? 3 : undefined; this.update(); })),
         this.check("同节图文浮动", f.floatFigures ?? true, v => f.floatFigures = v),
-        this.check("均衡相邻页面", f.balancePages ?? true, v => f.balancePages = v),
         this.check("超宽内容自动横排", f.autoLandscape ?? true, v => f.autoLandscape = v),
         this.check("脚注置于引用页底", f.pageNotes ?? (f.style==="academic"), v => f.pageNotes = v)),
       group("页边距（毫米）", grid, actions),

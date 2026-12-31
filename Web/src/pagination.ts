@@ -268,7 +268,7 @@ function measure(article: HTMLElement, height: number) {
     if (size(band)<=0) continue;
     boxes.set(el,band);
     const prev=el.previousElementSibling;
-    const kind=el.matches(".math-block")?"math":el.matches("pre")?"code":el.matches("hr")?"rule":
+    const kind=el.matches(".math-block")?"math":el.matches("pre")?"code":
       el.matches("ul,ol")?"list":el.matches("blockquote")?"quote":el.localName;
     const rows=el instanceof HTMLTableElement ? tableRows(el,band) : undefined;
     // A grid with a common title, legend, or caption stays intact. Only
@@ -282,7 +282,6 @@ function measure(article: HTMLElement, height: number) {
     const indivisible=el.matches(atomic);
     const split=!rows && (size(band)>height || (!indivisible && size(band)>65));
     const limit=Number(el.getAttribute("data-wide"))||undefined;
-    const wasWide=!!prev?.hasAttribute("data-wide");
     const linked=el.matches("p") && (el.querySelector('a[data-ref^="fig:"],a[href^="#fig:"]') !== null ||
       !!prev?.matches("figure") && !!el.nextElementSibling?.matches("figure") && band.bottom-band.top<height/7);
     const canMove = !linked && movable(el);
@@ -299,13 +298,12 @@ function measure(article: HTMLElement, height: number) {
     const title = rows && prev?.matches(".sp-table-caption") ? prev.textContent?.trim() : "";
     const number = title?.match(/^(?:表|Table)\s*[0-9]+(?:[.\-][0-9]+)*/i)?.[0];
     const tableLabel = rows ? (number ? number + "（续）" : "续表") : undefined;
-    blocks.push({kind,flex,tableLabel,limit,linked,band,line:lineOf(el),rows,panels,ink:split?ink(el,height):undefined,
-      manual:forced || el.hasAttribute("data-chapter") || (wasWide || !!limit) && !el.hasAttribute("data-wide-follow"),
+    blocks.push({kind,flex,tableLabel,limit,band,line:lineOf(el),rows,panels,ink:split?ink(el,height):undefined,
+      manual:forced || el.hasAttribute("data-chapter"),
       keepNext:el.matches(keepWithNext),
       group:el.getAttribute("data-keep-group"),front:el.getAttribute("data-front"),
       placement:kind==="figure" ? (el.hasAttribute("data-chart-part")?"part":el.getAttribute("data-placement")):undefined,
       media:kind==="figure"?mediaBox(el):undefined,movable:canMove,prose:canMove?el.textContent?.slice(0,1024):undefined,plain:el.matches(plain),
-      lead:prev?.matches("p") ? prev.getBoundingClientRect().height : undefined,
       blocked:!!prev?.matches(".pdf-break,[data-placement=bottom]"),
       continued:el.classList.contains("pdf-continued") || undefined,
       multiline:kind==="math" && !!el.querySelector("annotation")?.textContent?.includes("\\\\")});
@@ -333,7 +331,7 @@ export async function pages(article: HTMLElement, layout: PDFLayout, headings: H
     const {boxes,blocks,elements} = measure(article,height);
     const solution = await compute<Omit<LayoutPass,"elements"|"boxes">>("pages",{
       blocks,height,academic,placements,pass,compact:!!layout.compact,
-      strategy:layout.format?.strategy, minimumLines:layout.format?.minimumLines, balancePages:layout.format?.balancePages??true,
+      strategy:layout.format?.strategy, minimumLines:layout.format?.minimumLines,
       floatFigures:layout.format?.floatFigures, notes:measureNotes(notes,article.getBoundingClientRect().top),
       seen:elements.flatMap((el,i)=>seen.has(el)?[i]:[])
     });

@@ -6,9 +6,9 @@ import { fitEquation } from "./pdfMath";
 type Action = {kind:"before"|"after"|"scale"|"equation"|"space"; through?:number; gaps?:Adjustment[]; price:number; page:number; index:number; target:number; width:number; height:number};
 type Adjustment = {index:number; amount:number};
 type Solution = {
-  slices: Slice[]; cost:number; moves:Action[]; trials:Action[][]; pinned?:Slice[];
+  slices: Slice[]; rank:{broken:number;pages:number;shortRows:number}; progress:number[]; moves:Action[]; trials:Action[][]; pinned?:Slice[];
   continuations:{index:number;end:number;room:number}[];
-  gaps:Adjustment[]; stretch:Adjustment[]; bottom:Adjustment[]; tail?:"available"|"applied";
+  gaps:Adjustment[]; bottom:Adjustment[]; tail?:"available"|"applied";
 };
 export type LayoutPass = Solution & {elements:Element[]; boxes:Map<Element,Band>};
 type Undo = () => void;
@@ -77,9 +77,12 @@ export async function placeFigures(plan:LayoutPass,height:number) {
   for (const action of plan.moves) await apply(action,plan.elements,height);
 }
 
-type Trial = {pages:number;cost:number;prices:number[];edges:number[][]};
+function trial({rank,progress}:LayoutPass,price=0,edges:number[][]=[]) {
+  return {rank,progress,price,edges};
+}
+type Trial = ReturnType<typeof trial>;
 function winner(plan:LayoutPass,trials:Trial[]) {
-  return compute<number>("winner",{cost:plan.cost,pages:plan.slices.length,trials});
+  return compute<number>("winner",{base:trial(plan),trials});
 }
 
 // Apply the native proposals to the live rendering surface, remeasure and
@@ -111,7 +114,7 @@ export async function improve(plan:LayoutPass,height:number,solve:Solve) {
           const box = result.boxes.get(elements[t.through ?? t.index]), page = result.slices[t.page];
           return box && page ? [[box.bottom,page.bottom]] : [];
         });
-        trials.push({cost:result.cost,pages:result.slices.length,prices:actions.map(a=>a.price),edges});
+        trials.push(trial(result,actions.reduce((sum,a)=>sum+a.price,0),edges));
       } finally {
         for (const restore of undo.reverse()) restore();
       }
@@ -155,8 +158,7 @@ export async function refitDerivations(plan:LayoutPass, originals:Map<string,Ele
     }
     if (!restore.length) return plan;
     const result = await solve(true,24);
-    const trial = {pages:result.slices.length,cost:result.cost,prices:[],edges:[]};
-    if (await winner(plan,[trial]) !== 0) return plan;
+    if (await winner(plan,[trial(result)]) !== 0) return plan;
     restore.length = 0;
     return result;
   } finally {
@@ -169,11 +171,9 @@ function adjustSpaces(elements:Element[],changes:Adjustment[]):Undo {
     const before=elements[index] as HTMLElement, after=elements[index+1] as HTMLElement;
     const bottom=before.style.marginBottom, top=after.style.marginTop;
     const b=parseFloat(getComputedStyle(before).marginBottom), t=parseFloat(getComputedStyle(after).marginTop);
-    // Touch only the dominant margin when adding space. With collapsed
-    // positive margins both edges must stay below the new limit on shrink.
+    // Both collapsed margins must respect the reduced gap.
     const limit=Math.max(0,Math.max(b,t)-amount);
-    return {before,after,bottom,top,b:amount<0 && b>=t ? limit : Math.min(limit,b),
-      t:amount<0 && t>b ? limit : Math.min(limit,t)};
+    return {before,after,bottom,top,b:Math.min(limit,b),t:Math.min(limit,t)};
   });
   for (const p of pairs) {
     p.before.dataset.tightened="";
@@ -191,15 +191,11 @@ function adjustSpaces(elements:Element[],changes:Adjustment[]):Undo {
 
 export async function tighten(plan:LayoutPass,solve:Solve,compact:boolean) {
   let tail = plan.tail;
-  for (const stretch of [false,true]) {
-    const changes=stretch ? plan.stretch : plan.gaps;
-    if (!changes.length) continue;
-    let restore:Undo|undefined=adjustSpaces(plan.elements,changes);
+  if (plan.gaps.length) {
+    let restore:Undo|undefined=adjustSpaces(plan.elements,plan.gaps);
     try {
-      const result = await solve(true,24);
-      if (stretch && (result.slices.length!==plan.slices.length ||
-        result.slices.some((s,i)=>s.line!==plan.slices[i].line))) continue;
-      if (await winner(plan,[{pages:result.slices.length,cost:result.cost,prices:[],edges:[]}])===0) {
+      const result=await solve(true,24);
+      if (await winner(plan,[trial(result)])===0) {
         if (tail && compact && result.slices.length<plan.slices.length) tail="applied";
         restore=undefined;
         plan=result;
