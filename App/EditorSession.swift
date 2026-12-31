@@ -180,6 +180,7 @@ final class EditorSession: NSObject, ObservableObject, WKNavigationDelegate, NSG
     private var pendingSettings: Task<Void, Never>?
     private var progressDelay: Task<Void, Never>?
     let pdfNavigation = PDFNavigation()
+    var pdfQuality: PagePlan.Quality? { pdfPlan?.quality }
     private(set) var pdfIssues: [PDFIssue] = []
     private(set) var pdfTail: PagePlan.Tail?
     private var returnMode: WritingMode = .live

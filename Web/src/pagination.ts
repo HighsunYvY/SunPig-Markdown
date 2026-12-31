@@ -1,6 +1,7 @@
+import { prepareNotes, measureNotes, assignNotes, paper, quality } from "./printFlow";
 import { relativeMarkup } from "./prose";
 import { pdfChecks,glyphSamples } from "./pdfChecks";
-import { fitInlineMath, fitMath } from "./pdfMath";
+import { authorBreaks, fitInlineMath, fitMath } from "./pdfMath";
 import { size, type Band, type PageAnchor } from "./pageBreaks";
 import { compute } from "./layoutBridge";
 import { sizeCache } from "./sizeCache";
@@ -107,6 +108,75 @@ async function adjustments(elements:Element[],height:number) {
   return sizes.length ? compute<Adjustment[]>("printFit",{height,elements:sizes}) : [];
 }
 
+// A horizontal cut can cross text in a neighbouring column. Split each
+// cell at a rendered line boundary instead, preserving inline markup.
+function cellTail(cell:HTMLTableCellElement,edge:number) {
+  const range = new Range();
+  const walker = document.createTreeWalker(cell, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  for (let node=walker.nextNode(); node; node=walker.nextNode()) {
+    if (node instanceof Element) {
+      if (!node.matches("img,svg,.math-inline,.math-block,br")) continue;
+      if (node.getBoundingClientRect().bottom > edge) {
+        range.setStartBefore(node);
+        range.setEnd(cell,cell.childNodes.length);
+        return range;
+      }
+      // Skip the internal math tree.
+      while (node.lastChild) node=node.lastChild;
+      walker.currentNode=node;
+    } else if (node instanceof Text && node.length) {
+      range.selectNodeContents(node);
+      if (range.getBoundingClientRect().bottom <= edge) continue;
+      let lo=0, hi=node.length;
+      while (lo<hi) {
+        const mid=Math.ceil((lo+hi)/2);
+        range.setEnd(node,mid);
+        if (range.getBoundingClientRect().bottom<=edge) lo=mid;
+        else hi=mid-1;
+      }
+      if (lo && /[\uDC00-\uDFFF]/.test(node.data[lo])) lo--;
+      range.setStart(node,lo);
+      range.setEnd(cell,cell.childNodes.length);
+      return range;
+    }
+  }
+}
+
+function splitTallRow(row:HTMLTableRowElement,room:number) {
+  const line=lineOf(row);
+  // Several legal edges let the solver keep the opening rows under the
+  // title even when the first page already contains some prose.
+  const chunk = Math.max(100, room / 5);
+  for (let pass=0; row.getBoundingClientRect().height>chunk+40; pass++) {
+    const fail=()=>Error("第 "+line+" 行表格无法安全拆分，请拆分超高单元格或缩小其中的图片。");
+    if (pass>=512 || room<40 || row.querySelector("[rowspan]")) throw fail();
+    row.classList.add("pdf-tall-row");
+    const atomic = Array.from(row.querySelectorAll("img,svg,.math-inline,.math-block"),
+      el=>el.getBoundingClientRect().height);
+    const step = Math.min(room-10,Math.max(chunk,...atomic));
+    if (step+10>=row.getBoundingClientRect().height) break;
+    const edge=row.getBoundingClientRect().top + step;
+    const parts=Array.from(row.cells,cell=>({cell,tail:cellTail(cell,edge)}));
+    const next=row.cloneNode(false) as HTMLTableRowElement;
+    next.removeAttribute("id");
+    for (const {cell,tail} of parts) {
+      const copy=cell.cloneNode(false) as HTMLTableCellElement;
+      copy.removeAttribute("id");
+      if (tail) copy.append(tail.extractContents());
+      next.append(copy);
+    }
+    if (!next.textContent?.trim() && !next.querySelector("img,svg")) {
+      for (const [i,cell] of Array.from(next.cells).entries()) row.cells[i].append(...cell.childNodes);
+      break;
+    }
+    next.classList.add("pdf-row-tail");
+    row.classList.add("pdf-row-head");
+    row.after(next);
+    if (row.getBoundingClientRect().height>room || !row.textContent?.trim() && !row.querySelector("img,svg")) throw fail();
+    row=next;
+  }
+}
+
 async function fitContent(article: HTMLElement, height: number) {
   const cover = article.querySelector<HTMLElement>(':scope > .sp-cover[data-front="cover"]');
   if (cover) {
@@ -127,17 +197,30 @@ async function fitContent(article: HTMLElement, height: number) {
   }
   await fitInlineMath(article);
   await fitMath(article);
+  await authorBreaks(article,height);
   const figures = [...article.querySelectorAll("figure")];
   const fits = await adjustments(figures,height);
   await fitMedia(fits.map(({index,room})=>({el:figures[index],room})));
   const tables = [...article.querySelectorAll("table")];
-  for (const {index,tall} of await adjustments(tables,height))
-    for (const row of tall) tables[index].rows[row].classList.add("pdf-tall-row");
+  const repeatSpace = article.dataset.design === "academic" ? 44 : 0;
+  const groups=new Map<number,HTMLTableElement[]>();
+  for (const table of tables) {
+    const room=(Number(table.dataset.wide)||height)-repeatSpace;
+    if (!groups.has(room)) groups.set(room,[]);
+    groups.get(room)!.push(table);
+  }
+  for (const [available,group] of groups) {
+    for (const {index,tall} of await adjustments(group,available)) {
+      const table=group[index], rows=[...table.rows];
+      const room=available-(table.tHead?.getBoundingClientRect().height ?? 0)-4;
+      for (const i of tall) if (rows[i].parentElement !== table.tHead) splitTallRow(rows[i],room);
+    }
+  }
   const equations = [...article.querySelectorAll(".math-block")];
   const originals = new Map<string,Element>();
   for (const {index,room} of await adjustments(equations,height)) {
     const block = equations[index], line = block.getAttribute("data-line");
-    if (line && block.getBoundingClientRect().height>room-2) originals.set(line,block.cloneNode(true) as Element);
+    if (line && !block.hasAttribute("data-author-break") && !block.classList.contains("pdf-continued") && block.getBoundingClientRect().height>room-2) originals.set(line,block.cloneNode(true) as Element);
     await fitDerivation(block,room,height);
   }
   return originals;
@@ -168,13 +251,17 @@ function measure(article: HTMLElement, height: number) {
       if (id) metrics.add(id, cells);
     }
     const header = pixel(start.top+cells[0].top)-bounds.top;
-    if (header <= 0 || header*2 >= height) return;
+    if (header <= 0 || header*2 >= height) {
+      if (size(bounds)>height) throw Error("第 "+lineOf(table)+" 行表头过高，请精简表头。");
+      return;
+    }
     return rows.map((row,i)=>{
       const band = {top:pixel(start.top+cells[i].top),bottom:i+1===rows.length?bounds.bottom:pixel(start.top+cells[i].bottom)};
-      return {band,line:lineOf(row),ink:size(band)>height-header?ink(row,height-header):undefined};
+      return {band,line:lineOf(row)};
     });
   }
   for (const el of article.children) {
+    if (el.matches(".pdf-page-note")) continue;
     if (el.matches(".pdf-break")) { forced=true; continue; }
     const rect = el.getBoundingClientRect();
     const band = {top:pixel(rect.top),bottom:pixel(rect.bottom)};
@@ -194,12 +281,30 @@ function measure(article: HTMLElement, height: number) {
         }) : undefined;
     const indivisible=el.matches(atomic);
     const split=!rows && (size(band)>height || (!indivisible && size(band)>65));
-    const canMove = movable(el);
-    blocks.push({kind,band,line:lineOf(el),rows,panels,ink:split?ink(el,height):undefined,
-      manual:forced || el.hasAttribute("data-chapter"),keepNext:el.matches(keepWithNext),
+    const limit=Number(el.getAttribute("data-wide"))||undefined;
+    const wasWide=!!prev?.hasAttribute("data-wide");
+    const linked=el.matches("p") && (el.querySelector('a[data-ref^="fig:"],a[href^="#fig:"]') !== null ||
+      !!prev?.matches("figure") && !!el.nextElementSibling?.matches("figure") && band.bottom-band.top<height/7);
+    const canMove = !linked && movable(el);
+    // Only automatic academic margins are elastic. Never change line height.
+    let flex = prev?.hasAttribute("data-tightened") ? undefined : 0;
+    if (prev && flex !== undefined && article.dataset.design === "academic" &&
+        (prev.matches(heading+",figure,table,.sp-table-caption,.math-block") ||
+        el.matches(heading+",figure,table,.sp-table-caption,.math-block"))) {
+      const limit = (node:Element) => node.matches(heading+",figure,table,.sp-table-caption") ? 4 :
+        node.matches(".math-block") ? 1.33 : 0;
+      const a = parseFloat(getComputedStyle(prev).marginBottom), b = parseFloat(getComputedStyle(el).marginTop);
+      flex = Math.min(Math.max(a,b)*0.28, a>b ? limit(prev) : limit(el));
+    }
+    const title = rows && prev?.matches(".sp-table-caption") ? prev.textContent?.trim() : "";
+    const number = title?.match(/^(?:表|Table)\s*[0-9]+(?:[.\-][0-9]+)*/i)?.[0];
+    const tableLabel = rows ? (number ? number + "（续）" : "续表") : undefined;
+    blocks.push({kind,flex,tableLabel,limit,linked,band,line:lineOf(el),rows,panels,ink:split?ink(el,height):undefined,
+      manual:forced || el.hasAttribute("data-chapter") || (wasWide || !!limit) && !el.hasAttribute("data-wide-follow"),
+      keepNext:el.matches(keepWithNext),
       group:el.getAttribute("data-keep-group"),front:el.getAttribute("data-front"),
       placement:kind==="figure" ? (el.hasAttribute("data-chart-part")?"part":el.getAttribute("data-placement")):undefined,
-      media:kind==="figure"?mediaBox(el):undefined,movable:canMove,prose:canMove?el.textContent:undefined,plain:el.matches(plain),
+      media:kind==="figure"?mediaBox(el):undefined,movable:canMove,prose:canMove?el.textContent?.slice(0,1024):undefined,plain:el.matches(plain),
       lead:prev?.matches("p") ? prev.getBoundingClientRect().height : undefined,
       blocked:!!prev?.matches(".pdf-break,[data-placement=bottom]"),
       continued:el.classList.contains("pdf-continued") || undefined,
@@ -211,7 +316,7 @@ function measure(article: HTMLElement, height: number) {
 
 export async function pages(article: HTMLElement, layout: PDFLayout, headings: Heading[], active: () => boolean) {
   const {width} = article.getBoundingClientRect();
-  const height = Math.floor(width * layout.heightMM / layout.widthMM);
+  const {height}=paper(layout,width);
   if (!(height > 0)) throw new Error("无法测量 PDF 的正文宽度。");
   const academic = layout.style === "academic";
   const key=JSON.stringify([width,height,layout.style,layout.format]);
@@ -219,6 +324,7 @@ export async function pages(article: HTMLElement, layout: PDFLayout, headings: H
     metrics.clear();
     styleKey = key;
   }
+  const notes=(layout.format?.pageNotes ?? academic) ? prepareNotes(article,height) : [];
   const originals = await fitContent(article,height);
   const explicit = !!article.querySelector('figure:is([data-placement="top"],[data-placement="bottom"])');
   // A newer revision can supersede any pass while its geometry is in flight.
@@ -227,6 +333,8 @@ export async function pages(article: HTMLElement, layout: PDFLayout, headings: H
     const {boxes,blocks,elements} = measure(article,height);
     const solution = await compute<Omit<LayoutPass,"elements"|"boxes">>("pages",{
       blocks,height,academic,placements,pass,compact:!!layout.compact,
+      strategy:layout.format?.strategy, minimumLines:layout.format?.minimumLines, balancePages:layout.format?.balancePages??true,
+      floatFigures:layout.format?.floatFigures, notes:measureNotes(notes,article.getBoundingClientRect().top),
       seen:elements.flatMap((el,i)=>seen.has(el)?[i]:[])
     });
     if (!active()) throw new DOMException("分页已取消", "AbortError");
@@ -275,8 +383,14 @@ export async function pages(article: HTMLElement, layout: PDFLayout, headings: H
     const content = el.matches('figure[data-placement="bottom"]') ? el.firstElementChild ?? el : el;
     return [{line: lineOf(el), y: content.getBoundingClientRect().top - box.top}];
   });
-  const targets = [...article.querySelectorAll<HTMLElement>("[id]:not(svg,svg *)")].map(el=>
-    ({id:el.id,y:el.getBoundingClientRect().top-box.top}));
+  const offsets=assignNotes(slices,measureNotes(notes,box.top),height);
+  const targets = [...article.querySelectorAll<HTMLElement>("[id]:not(svg,svg *)")].map(el=>{
+    const y=el.getBoundingClientRect().top-box.top;
+    const note=el.closest(".pdf-page-note");
+    const start=note && Math.round(note.getBoundingClientRect().top-box.top);
+    const pos=typeof start==="number" && offsets.get(start);
+    return pos ? {id:el.id,y:slices[pos.page].top,offset:pos.offset+y-Number(start)} : {id:el.id,y};
+  });
   const {anchors,source,transitions,destinations:labels} = await compute<{
     anchors:PageAnchor[];source:number[];transitions:number[];destinations:Record<string,string>
   }>("anchors",{slices,blocks,targets});
@@ -299,6 +413,6 @@ export async function pages(article: HTMLElement, layout: PDFLayout, headings: H
       href, x: r.left - box.left, y: r.top - box.top, width: r.width, height: r.height
     }));
   });
-  return {request: layout.request, width, slices, links, sections, targets, anchors, source, transitions,
+  return {request: layout.request, width, quality:quality(slices,height), slices, links, sections, targets, anchors, source, transitions,
     glyphs:document.documentElement.dataset.mode==="pdf" ? glyphSamples(article) : undefined, tail: tail ?? null, issues: await pdfChecks(article,slices,height,destinations)};
 }

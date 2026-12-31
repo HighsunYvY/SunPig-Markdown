@@ -74,7 +74,7 @@ fn smaller(bytes: &[u8], width: u32, mime: &str) -> Option<(String, Vec<u8>)> {
     let _permit = DECODE.lock().ok()?;
     let image = bitmap(bytes).ok()?;
     if width >= image.width() { return None; }
-    let resized = image.resize(width, image.height(), image::imageops::FilterType::Triangle);
+    let resized = image.resize(width, image.height(), image::imageops::FilterType::Lanczos3);
     let (kind, output) = if mime == "image/png" || resized.has_alpha() {
         ("image/png", png(&resized).ok()?)
     } else {
@@ -94,7 +94,7 @@ pub fn for_display(asset: (String, Vec<u8>), query: Option<&str>) -> (String, Ve
         if let Ok(_permit) = DECODE.lock() {
             if let Some(mut bitmap) = heic(&asset.1) {
                 if let Some(width) = requested.filter(|&w| w < bitmap.width()) {
-                    bitmap = bitmap.resize(width, bitmap.height(), image::imageops::FilterType::Triangle);
+                    bitmap = bitmap.resize(width, bitmap.height(), image::imageops::FilterType::Lanczos3);
                 }
                 if let Ok(output) = png(&bitmap) { return ("image/png".to_owned(), output); }
             }

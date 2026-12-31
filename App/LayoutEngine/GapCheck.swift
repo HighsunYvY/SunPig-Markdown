@@ -6,13 +6,19 @@ struct GapCheck: Decodable {
         let top, bottom, line: Int
         let forced, fixed, heading, paragraph: Bool
         let group, kind: String?
+        var reason: String?
     }
     struct Issue: Encodable { let line: Int; let message: String; let unused: Double }
     let blocks: [Item], slices: [Page], height: Int
     func issues() -> [Issue] {
-        let tips = ["chart":"可拆分下页图表","diagram":"可简化下页图解","here":"可将图片位置设为自动",
-                    "figure":"可缩小下页图片","math":"可将下页公式分步书写","tight":"可精简表格内容",
-                    "table":"可启用紧凑表格","pre":"可拆分下页代码块"]
+        let tips = ["chart":"图表需要保留可读字号，可拆分系列或面板",
+                    "diagram":"图解需要整体排放，可简化节点",
+                    "here":"图片指定了原位，可改为自动",
+                    "figure":"图片和图注需要一起排放，可调小图片宽度",
+                    "math":"公式缺少合适的行间断点，可分步书写",
+                    "tight":"续表需要表头和完整数据行，可精简单元格",
+                    "table":"表格需要保留表头和数据行，可启用紧凑表格",
+                    "pre":"代码块需要保留完整行，可在空行处分段"]
         var cursor = 0, notices = [Int:Issue]()
         for i in slices.indices.dropLast() {
             let page = slices[i], next = slices[i+1]
@@ -24,16 +30,17 @@ struct GapCheck: Decodable {
             for j in cursor..<blocks.count {
                 let el = blocks[j]
                 if el.top >= next.bottom || el.top > limit || (el.top >= next.top && el.forced) || el.fixed { break }
-                var tip = el.bottom > limit ? tips[el.kind ?? ""] : nil
+                var tip = el.bottom > limit ? el.reason ?? tips[el.kind ?? ""] : nil
                 if let group = el.group, (j == 0 || blocks[j-1].group != group), el.top >= next.top {
                     var end = j
                     while end+1 < blocks.count && blocks[end+1].group == group { end += 1 }
                     if end > j && blocks[end].bottom > limit && blocks[end].bottom <= next.bottom { tip = "可解除同页限制" }
                 }
                 if let tip, el.line > 0 {
-                    if notices[el.line]?.unused ?? 0 < unused {
-                        let line = el.top < next.top ? max(next.line, el.line) : el.line
-                        notices[el.line] = Issue(line: line, message: "第 \(i+1) 页留白 \(Int((unused*100).rounded()))%，"+tip, unused: unused)
+                    let line = el.top < next.top ? max(next.line, el.line) : el.line
+                    if notices[line]?.unused ?? 0 < unused {
+                        let mm = Int((Double(limit-page.bottom)*25.4/96).rounded())
+                        notices[line] = Issue(line: line, message: "第 \(i+1) 页留白 \(Int((unused*100).rounded()))%（约 \(mm) mm）。"+tip, unused: unused)
                     }
                     break
                 }

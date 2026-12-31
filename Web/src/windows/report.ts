@@ -336,6 +336,17 @@ export class Report {
           f.paper = size;
           this.update();
         })), row("方向", orientation)),
+      group("智能分页",
+        row("排版策略", select(f.strategy ?? "balanced", {
+          balanced:"均衡排版",compact:"紧凑排版",strict:"学术严谨",publication:"出版精排"
+        }, v => { f.strategy = v as Format["strategy"]; this.update(); })),
+        row("跨页段落两端", select(String(f.minimumLines ?? 0), {
+          "0":"跟随策略","2":"至少两行","3":"至少三行"
+        }, v => { f.minimumLines = v==="2" ? 2 : v==="3" ? 3 : undefined; this.update(); })),
+        this.check("同节图文浮动", f.floatFigures ?? true, v => f.floatFigures = v),
+        this.check("均衡相邻页面", f.balancePages ?? true, v => f.balancePages = v),
+        this.check("超宽内容自动横排", f.autoLandscape ?? true, v => f.autoLandscape = v),
+        this.check("脚注置于引用页底", f.pageNotes ?? (f.style==="academic"), v => f.pageNotes = v)),
       group("页边距（毫米）", grid, actions),
       group("分页", level("另起一页", "chapterLevel", chapter),
         level("正文目录", "contentsLevel", contents),
@@ -432,8 +443,14 @@ export class Report {
           this.update();
         })),
         this.check("首页隐藏页码", f.hideFirst, v => f.hideFirst = v)),
-      group("", this.check("压缩大图", f.compress, v => f.compress = v)),
-      make("p", "report-caption", "开启后，PDF 预览和导出会将大幅位图缩至约 192 dpi，矢量图表保持原样。"),
+      group("", row("图片质量", select(String(f.compress ? f.imagePPI ?? 192 : 0), {
+        "0": "原始", "150": "轻量 · 150 ppi", "192": "标准 · 192 ppi", "300": "印刷 · 300 ppi"
+      }, v => {
+        f.compress = v !== "0";
+        f.imagePPI = f.compress ? Number(v) : undefined;
+        this.update();
+      }))),
+      make("p", "report-caption", "默认保留原图。印刷模式按 450 ppi 处理大幅 PNG。小图不放大，矢量图表保持原样。"),
       group("本机通用选项",
         preference("停笔后自动保存已命名文稿", "win.autosave"),
         preference("导出时记住上次使用的文件夹", "win.rememberExport"))

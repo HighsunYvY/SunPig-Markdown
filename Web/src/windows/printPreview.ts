@@ -1,3 +1,4 @@
+import { headerHeight } from "../pageBreaks";
 import type { PDFLayout } from "../layout";
 import type { LayoutPlan } from "../print";
 import { Sheets } from "../proof";
@@ -71,7 +72,7 @@ function requestedPages(spec: string, total: number) {
 
 function pageOffset(plan: LayoutPlan, index: number, y: number) {
   const slice = plan.slices[index];
-  const header = slice.header ? slice.header.bottom - slice.header.top : 0;
+  const header = headerHeight(slice.header);
   return header + Math.max(0, y - slice.top);
 }
 
@@ -79,13 +80,13 @@ function pageOffset(plan: LayoutPlan, index: number, y: number) {
 // heading, footnote or cross-reference one physical destination in the output.
 function linkPages(output: HTMLElement, layout: PDFLayout, plan: LayoutPlan, chosen: Map<number, number>,
   pageOf: (y: number) => number) {
-  const targets = new Map<string, number>(), ids = new Map<string, string>();
-  for (const { id, y } of plan.targets) if (id && !targets.has(id)) targets.set(id, y);
+  const targets = new Map<string, LayoutPlan["targets"][number]>(), ids = new Map<string, string>();
+  for (const t of plan.targets) if (t.id && !targets.has(t.id)) targets.set(t.id,t);
   const margin = (layout.format?.margins.top ?? 0) * plan.width / layout.widthMM;
   for (const link of output.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
     let key = "";
     try { key = decodeURIComponent(link.hash.slice(1)); } catch { /* invalid fragment */ }
-    const y = targets.get(key);
+    const y = targets.get(key)?.y;
     const index = y === undefined ? -1 : pageOf(y);
     const page = chosen.get(index);
     if (!page || y === undefined) {
@@ -97,7 +98,7 @@ function linkPages(output: HTMLElement, layout: PDFLayout, plan: LayoutPlan, cho
       const marker = document.createElement("span");
       marker.id = id = "win-pdf-target-" + ids.size;
       marker.className = "win-print-target";
-      marker.style.top = margin + pageOffset(plan, index, y) + "px";
+      marker.style.top = margin + (targets.get(key)?.offset ?? pageOffset(plan,index,y)) + "px";
       output.children[page - 1].append(marker);
       ids.set(key, id);
     }
@@ -365,10 +366,11 @@ export class PrintPreview {
     if (show) this.issues.querySelector("button")?.focus();
   }
   private updateIssues(issues: Issue[]) {
-    this.warnings.hidden = !issues.length;
-    this.warnings.textContent = "检查 " + issues.length;
+    this.warnings.hidden = false;
+    this.warnings.textContent = issues.length ? "检查 " + issues.length : "排版检查";
     const heading = document.createElement("strong");
-    heading.textContent = "PDF 排版提示";
+    const q=this.plan?.quality;
+    heading.textContent = q ? "正文 "+q.bodyPages+" 页 · 平均空间利用率 "+q.utilization+"% · 自动横排 "+q.widePages+" 页 · 页底脚注 "+q.footnotes+" 条" : "排版检查";
     this.issues.replaceChildren(heading);
     for (const issue of issues) this.issues.append(action("第 " + issue.line + " 行　" + issue.message,
       "回到原文", () => this.actions.resume(issue.line)));
@@ -493,6 +495,7 @@ export class PrintPreview {
     if (!sheets || !layout || !plan || this.printing) return;
     const paper = document.createElement("style");
     paper.textContent = "@page { margin: 0; size: " + layout.sheetWidth + "mm " + layout.sheetHeight + "mm; }";
+    paper.textContent += "@page wide { margin:0; size:"+layout.sheetHeight+"mm "+layout.sheetWidth+"mm; }";
     const output = document.createElement("div");
     output.className = "win-print-output sp-proof-pages";
     output.style.setProperty("--win-sheet-height", layout.sheetHeight + "mm");
@@ -516,7 +519,12 @@ export class PrintPreview {
       const pageOf = (y: number) => Math.max(0, preceding(plan.slices, slice => slice.top <= Math.round(y)));
       const chosen = new Map(indices.map((index, rank) => [index, rank + 1]));
       for (const index of indices) {
-        output.append(sheets.page(index));
+        const sheet=sheets.page(index);
+        if (!native && plan.slices[index].limit) {
+          sheet.style.page="wide";
+          sheet.style.setProperty("--win-sheet-height",layout.sheetWidth+"mm");
+        }
+        output.append(sheet);
         if (output.childElementCount % 16 === 0) {
           progress.textContent = "正在准备第 " + output.childElementCount + " 页，共 " + indices.length + " 页…";
           await new Promise(resolve => setTimeout(resolve, 0));
@@ -524,6 +532,22 @@ export class PrintPreview {
         }
       }
       linkPages(output, layout, plan, chosen, pageOf);
+      // WebView2 accepts one paper size per print job. Paint wide pages
+      // sideways and restore their orientation in the native PDF catalog.
+      const rotated:number[]=[];
+      if (native) indices.forEach((index,rank)=>{
+        if (!plan.slices[index].limit) return;
+        const sheet=output.children[rank] as HTMLElement;
+        const wrapper=document.createElement("div");
+        wrapper.className="sp-sheet";
+        wrapper.style.width=layout.sheetWidth+"mm";
+        wrapper.style.height=layout.sheetHeight+"mm";
+        sheet.replaceWith(wrapper);
+        wrapper.append(sheet);
+        Object.assign(sheet.style,{left:"0",top:"0",boxShadow:"none",
+          transform:"translateY("+layout.sheetHeight+"mm) rotate(-90deg)"});
+        rotated.push(rank+1);
+      });
       document.head.append(paper);
       document.body.append(output);
       await Promise.all([...output.querySelectorAll("img")].map(img => {
@@ -548,12 +572,13 @@ export class PrintPreview {
         ancestors.push(level);
         const top = (layout.format?.margins.top ?? 0) + pageOffset(plan, index, y) * layout.widthMM / plan.width;
         // PDF points are measured from the lower-left corner.
-        const destination = Math.min(layout.sheetHeight * 72 / 25.4, (layout.sheetHeight - top) * 72 / 25.4 + 12);
+        const sheetHeight=plan.slices[index].limit ? layout.sheetWidth : layout.sheetHeight;
+        const destination = Math.min(sheetHeight * 72 / 25.4, (sheetHeight - top) * 72 / 25.4 + 12);
         return [{ title, level: ancestors.length, page, destination }];
       });
       return await invoke<boolean>("export_pdf", {
         name: this.actions.filename(), widthMm: layout.sheetWidth, heightMm: layout.sheetHeight,
-        pageCount: indices.length, remember: option("win.rememberExport"), bookmarks,
+        pageCount: indices.length, rotated, remember: option("win.rememberExport"), bookmarks,
         pageLabels: indices.map(index => plan.slices[index].label ?? String(index + 1)),
         title: layout.info?.title.trim() || plan.documentTitle || plan.sections.find(s => s.level === 1)?.title || "",
         author: layout.info?.author.trim() || plan.documentAuthor || "",

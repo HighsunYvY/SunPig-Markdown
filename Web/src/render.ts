@@ -172,10 +172,14 @@ function cached(key: string, render: () => string): string {
 }
 
 export function renderFormula(source: string, displayMode: boolean): string {
-  return katex.renderToString(source, {
+  // Page directives describe the outer alignment, not visible math.
+  const input = displayMode ? source.replace(/\\displaybreak(?:\[[0-4]\])?\s*(?=\\\\)/g,"")
+    .replace(/\\\\\*/g,"\\\\") : source;
+  const html = katex.renderToString(input, {
     displayMode, trust: false, throwOnError: true, strict: "ignore",
     maxExpand: 500, maxSize: 32,
   });
+  return input === source ? html : html.replace("<span ", () => '<span data-break-source="' + escapeHTML(source) + '" ');
 }
 
 function formula(source: string, displayMode: boolean): string {

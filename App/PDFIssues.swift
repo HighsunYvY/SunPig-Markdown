@@ -8,14 +8,15 @@ struct PDFIssue: Decodable, Identifiable {
 
 struct PDFIssues: View {
     let issues: [PDFIssue]
+    let quality: PagePlan.Quality?
     let edit: (Int) -> Void
     @State private var showing = false
 
     var body: some View {
-        if !issues.isEmpty {
+        if quality != nil || !issues.isEmpty {
             Button { showing.toggle() } label: {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
+                Image(systemName: issues.isEmpty ? "checkmark.circle" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(issues.isEmpty ? Color.secondary : Color.orange)
                     .frame(width: 16, height: 22)
                     .contentShape(Rectangle())
             }
@@ -23,8 +24,13 @@ struct PDFIssues: View {
             .help("查看 PDF 排版提示")
             .popover(isPresented: $showing, arrowEdge: .top) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("PDF 排版提示").font(.headline)
-                    Text(issues.count < 20 ? "点击可回到对应的原文区块。" : "最多显示前 20 项，点击可回到原文。")
+                    Text("排版检查").font(.headline)
+                    if let q = quality {
+                        Text("正文 \(q.bodyPages) 页　平均空间利用率 \(q.utilization)%")
+                        Text("自动横排 \(q.widePages) 页　页底脚注 \(q.footnotes) 条")
+                        Divider()
+                    }
+                    Text(issues.isEmpty ? "未发现排版问题" : "点击提示可回到对应的原文区块。")
                         .font(.callout).foregroundStyle(.secondary)
                     ScrollView {
                         VStack(spacing: 0) {
@@ -41,13 +47,13 @@ struct PDFIssues: View {
                                         Image(systemName: "chevron.right")
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
-                                    .frame(height: 32).contentShape(Rectangle())
+                                    .fixedSize(horizontal: false, vertical: true).padding(.vertical, 6).contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                     }
-                    .frame(width: 286, height: CGFloat(min(issues.count, 6)) * 32)
+                    .frame(width: 308, height: CGFloat(min(issues.count, 5)) * 54)
                 }
                 .padding(16)
             }

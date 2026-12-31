@@ -17,6 +17,13 @@ type PrintFormat = {
   justify: boolean;
   compactTable: boolean;
   compress: boolean;
+  imagePPI?: number;
+  strategy?: "balanced" | "compact" | "strict" | "publication";
+  autoLandscape?: boolean;
+  minimumLines?: 2 | 3;
+  floatFigures?: boolean;
+  balancePages?: boolean;
+  pageNotes?: boolean;
 };
 export type PDFLayout = {
   style: "original" | "academic";
@@ -113,4 +120,21 @@ export function styleArticle(article: HTMLElement, layout: PDFLayout, print: boo
   style.setProperty("--indent", f.indent ? "2em" : "0");
   style.setProperty("--align", f.justify ? "justify" : "left");
   if (!academic) style.setProperty("--gap", f.paragraphAfter + "pt");
+}
+
+// Scale limit for the rendered axes, including the SVG viewBox transform.
+// A full-figure zoom also scales the legend and the caption.
+export function minimumChartScale(root:Element) {
+  let smallest = Infinity;
+  for (const text of root.querySelectorAll<SVGTextElement>("svg text")) {
+    const m = text.getScreenCTM();
+    const em = m && Math.hypot(m.c,m.d) * parseFloat(getComputedStyle(text).fontSize);
+    if (em) smallest = Math.min(smallest,em);
+  }
+  if (root instanceof HTMLElement) {
+    const zoom = parseFloat(root.style.zoom) || 1;
+    for (const label of root.querySelectorAll(".sp-legend-item,.sp-axis-name,figcaption"))
+      smallest = Math.min(smallest,parseFloat(getComputedStyle(label).fontSize)*zoom);
+  }
+  return (8 * 96 / 72) / smallest;
 }

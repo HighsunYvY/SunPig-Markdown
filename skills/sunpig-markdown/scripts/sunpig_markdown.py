@@ -442,11 +442,32 @@ def preset(style, name, options):
     if not name.strip() or len(name) > 48 or any(not c.isprintable() for c in name):
         raise ValueError("请使用 1 至 48 个可见字符为预设命名。")
     fields = json.loads(options, object_pairs_hook=unique)
-    if not isinstance(fields, dict) or fields.keys() - layout.keys():
+    switches = {"autoLandscape", "pageNotes", "floatFigures", "balancePages"}
+    optional = switches | {"strategy", "minimumLines", "imagePPI"}
+    if not isinstance(fields, dict) or fields.keys() - layout.keys() - optional:
         raise ValueError("设置中含有未知字段。版式由 --style 指定，预设只接受排版参数。")
-    for key, default in layout.items():
-        if key in fields and isinstance(default, bool) and type(fields[key]) is not bool:
+    # Omit unspecified options so older readers and per-style defaults still work.
+    for key in fields:
+        if (key in switches or isinstance(layout.get(key), bool)) and type(fields[key]) is not bool:
             raise ValueError(key + " 应为 true 或 false。")
+    if fields.get("strategy", "balanced") not in ("balanced", "compact", "strict", "publication"):
+        raise ValueError("strategy 仅支持 balanced、compact、strict 或 publication。")
+    if "minimumLines" in fields:
+        lines = fields["minimumLines"]
+        if type(lines) is not int or lines not in (0, 2, 3):
+            raise ValueError("minimumLines 应为 0、2 或 3。")
+        if lines == 0:
+            del fields["minimumLines"]
+    if "imagePPI" in fields:
+        ppi = fields["imagePPI"]
+        if type(ppi) is not int or ppi not in (0, 150, 192, 300):
+            raise ValueError("imagePPI 应为 0、150、192 或 300。")
+        if "compress" in fields and fields["compress"] != (ppi > 0):
+            raise ValueError("compress 与 imagePPI 不一致。保留原图用 0，压缩时使用正数。")
+        # ReportFormat.quality encodes 0 and 192 using just the original flag.
+        fields["compress"] = ppi > 0
+        if ppi in (0, 192):
+            del fields["imagePPI"]
     layout.update(fields, style=style)
     if (not isinstance(layout["paper"], str) or layout["paper"] not in paper
             or layout["pageNumber"] not in ("automatic", "right", "center", "hidden")):

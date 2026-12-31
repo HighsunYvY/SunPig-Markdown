@@ -36,7 +36,7 @@ Original 适合文档、笔记和无需自动编号的报告。Academic 通过�
 
 在「文件 → 排版与导出…」（⌘,）选择 PDF 样式。应用按文稿路径在本机保存设置，Original 和 Academic 各自保留一套版式。内置 Original 使用 A4、四边 18 毫米、正文 10.5 pt，默认关闭独立封面和目录。内置 Academic 使用 A4、四边 30 毫米、正文 12 pt，默认开启独立封面和三级目录。已有文稿以实际设置为准。
 
-- 「页面」设置纸张、页边距、按标题分页、封面与目录。面板顶部的「正文区」显示扣除页边距后的可用宽高。「文字」设置字体、字号和段落。「文档」填写题名、作者、封面日期及页眉页脚，也可调整页码和大图压缩。
+- 「页面」设置纸张、智能分页、页边距、按标题分页、封面与目录。面板顶部的「正文区」显示扣除页边距后的可用宽高。「文字」设置字体、字号和段落。「文档」填写题名、作者、封面日期及页眉页脚，也可调整页码和图片质量。
 - 双栏、三栏的「预览方式」与 PDF 样式独立。「连续」按栏宽换行，Academic 在此省略独立封面和自动目录。「分页」按导出纸张预览。核对成品时按 ⌘5 进入独立 PDF 预览，版式菜单只列出两种样式。
 - 已命名文稿的自动保存和记住上次导出文件夹属于本机应用偏好，适用于所有文稿。可从应用菜单「设置…」或「文档 → 自动保存与导出位置…」打开。保留用户原有偏好。
 
@@ -55,7 +55,17 @@ python3 scripts/sunpig_markdown.py preset --name "课程论文" --style academic
 - `paper` 取 A4、A3 或 Letter。横向用 `landscape: true`。四边 `margins` 可分别设置 top、bottom、left、right，单位为毫米，范围 6 至 60。正文宽高均至少 90 毫米。
 - `cover` 管理封面，`contentsLevel` 取 0 至 4，`chapterLevel` 取 0 至 2。0 分别表示关闭目录、仅手动分页。`pageNumber` 取 automatic、right、center 或 hidden，`hideFirst` 隐藏首页页码。
 - `points` 为正文字号，范围 8 至 18 pt。`headingScale` 为标题倍率，范围 0.8 至 1.5。`leading` 设 0 跟随风格，界面常用行距为 1.3、1.5、1.6、1.75 和 2.0。`paragraphBefore`、`paragraphAfter` 各为 0 至 32 pt。`chinese`、`english` 接受本地字体名称，实际字体需在目标机检查。
-- `indent`、`justify`、`compactTable`、`compress` 分别控制首行缩进、两端对齐、紧凑表格和图片压缩，使用 JSON 布尔值。
+- `indent`、`justify`、`compactTable` 分别控制首行缩进、两端对齐和紧凑表格，使用 JSON 布尔值。
+- `strategy` 选用 `balanced`（默认均衡）、`compact`（紧凑）、`strict`（学术严谨）或 `publication`（出版精排）。`minimumLines` 控制跨页段落两端的最少行数。填 2 或 3，填 0 或省略时跟随策略。
+- `floatFigures` 控制同节图文浮动，`balancePages` 控制相邻页面均衡，`autoLandscape` 允许竖版文稿中的超宽内容单独横排。三项均使用布尔值，默认开启。检查宽表和图表时以实际 PDF 的方向和图注位置为准。
+- `pageNotes` 控制脚注是否优先放在首次引用页底。Academic 默认开启，Original 默认关闭。过长、嵌套、带表格或图片等复杂脚注可能留在文末。保留脚注定义与引用编号，导出后核对实际落点。
+- `imagePPI` 使用整数。0 保留原图，150 为轻量，192 为标准，300 为印刷。印刷档的大幅 PNG 按 450 ppi 处理。脚本同步设置 `compress`，旧预设仅写 `compress: true` 时沿用 192 ppi。修改旧预设的图片质量时请同时更新或省略旧的 `compress` 值。
+
+例如，在竖版报告中保留宽表横排和页底脚注，并将跨页段落两端设为至少三行。
+
+~~~sh
+python3 scripts/sunpig_markdown.py preset --name "实验报告" --style academic --settings '{"strategy":"strict","minimumLines":3,"autoLandscape":true,"pageNotes":true,"imagePPI":300}' --output "实验报告.json"
+~~~
 
 ## 编号、公式与文内引用
 

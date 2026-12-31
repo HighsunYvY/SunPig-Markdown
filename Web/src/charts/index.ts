@@ -1,3 +1,5 @@
+import { drawChart } from "../printFlow";
+import { minimumChartScale } from "../layout";
 import { compute } from "../layoutBridge";
 import { parseOptions, type Options, type Sheet } from "./data";
 import { resolve, type Result } from "./source";
@@ -143,7 +145,9 @@ async function paint(figure:HTMLElement, panels:Panel[], o:Options, pdf:boolean,
     // changes the plot geometry. Keep the same label and target elements.
     const captions = [...figure.querySelectorAll("figcaption")];
     try {
-      await draw(figure,panels,o,width,pdf,shared,extra);
+      const render=(w:number)=>draw(figure,panels,o,w,pdf,shared,extra);
+      if (pdf) await drawChart(figure,render);
+      else await render(width);
       if (captions.length) figure.querySelectorAll("figcaption").forEach((el,i)=>{
         if (captions[i]) el.replaceWith(captions[i]);
       });
@@ -199,7 +203,8 @@ async function printable(figure:HTMLElement, result:Result, panels:Panel[], shar
           width:element.clientWidth,height:element.offsetHeight,available:maxHeight
         });
         element.style.width = element.clientWidth+"px";
-        element.style.zoom = String(zoom);
+        const floor = minimumChartScale(element);
+        element.style.zoom = String(Math.max(zoom,Math.min(floor,maxHeight/element.offsetHeight)));
         element.style.marginInline = "auto";
       }
     } catch (e) { problem(element,e); }

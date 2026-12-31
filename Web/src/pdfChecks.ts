@@ -1,5 +1,6 @@
+import { minimumChartScale } from "./layout";
 import { compute } from "./layoutBridge";
-import { size, type Slice } from "./pageBreaks";
+import { headerHeight, type Slice } from "./pageBreaks";
 
 function kind(el:HTMLElement) {
   if (el.matches(".sp-chart")) return el.querySelector("[data-omitted]") ? undefined : "chart";
@@ -16,18 +17,21 @@ function whitespace(article:HTMLElement,slices:Slice[],height:number,origin:numb
   let manual=false;
   for (const el of article.children) {
     if (!(el instanceof HTMLElement)) continue;
+    if (el.matches(".pdf-page-note,[data-wide]")) continue;
     if (el.matches(".pdf-break")) { manual = true; continue; }
     const rect = el.getBoundingClientRect();
     const top = Math.round(rect.top - origin), bottom = Math.round(rect.bottom - origin);
     if (bottom <= top) continue;
-    blocks.push({top,bottom,kind:kind(el),line:Number(el.dataset.line)||0,group:el.dataset.keepGroup,
+    const reason = el.matches("figure:not([data-placement=here])") && el.querySelector("img[width]")
+      ? "图片指定了宽度，可改为自动宽度或减小尺寸" : undefined;
+    blocks.push({top,bottom,reason,kind:kind(el),line:Number(el.dataset.line)||0,group:el.dataset.keepGroup,
       heading:el.matches("h1,h2,h3,h4,h5,h6,.sp-table-caption"),paragraph:el.matches("p"),
       forced:manual||el.hasAttribute("data-chapter"),
       fixed:el.matches(".sp-cover,.sp-contents-title,.sp-contents-entry,[data-placement=top],[data-placement=bottom]")});
     manual=false;
   }
   return compute<{line:number;message:string}[]>("gaps",{height,blocks,
-    slices:slices.map(s=>({...s,header:size(s.header),generated:!!s.generated}))});
+    slices:slices.map(s=>({...s,header:headerHeight(s.header) + (s.footer ?? 0)+(s.reserve??0),generated:!!s.generated || !!s.limit}))});
 }
 
 // Inspect the decoded print DOM and the exact cuts sent to Quartz. External
@@ -38,11 +42,15 @@ export async function pdfChecks(article: HTMLElement, slices: Slice[], height: n
   const check =
     'img,.image-placeholder,a[href^="#"],.math-inline > code,.math-block > code,' +
     ".katex-html > .katex-base,.katex-tag,.katex-display,pre,table,.sp-chart,.sp-diagram,blockquote," +
-    "[data-bad-label],[data-duplicate-label],p,th,td,.sp-cover,.sp-contents-entry";
+    "[data-endnote],[data-bad-label],[data-duplicate-label],p,th,td,.sp-cover,.sp-contents-entry";
   for (const el of article.querySelectorAll<HTMLElement>(check)) {
     const errors = [el.dataset.badLabel,el.dataset.unsupported].filter(Boolean);
+    if (el.hasAttribute("data-crowded")) errors.push(el.hasAttribute("data-wide") ?
+      "横排后表格仍较密，建议分组展示数据列" : "表格较宽，建议启用自动横排或精简列名");
+    if (el.hasAttribute("data-endnote")) errors.push("部分脚注因篇幅或内容结构保留在文末");
     if (el.matches(".image-placeholder")) errors.push("image");
     if (el.matches(".sp-chart") && el.querySelector("[data-omitted]")) errors.push("chart");
+    if (el.matches(".sp-chart") && minimumChartScale(el)>1.005) errors.push("smallChart");
     if (el.matches(".sp-diagram-error")) errors.push("diagram");
     if (el.matches(".math-inline > code,.math-block > code")) errors.push("formula");
     const common = {line:lineOf(el),errors,duplicate:el.dataset.duplicateLabel};
@@ -56,7 +64,8 @@ export async function pdfChecks(article: HTMLElement, slices: Slice[], height: n
       continue;
     }
     const rect = el.getBoundingClientRect();
-    boxes.push({...common,width:rect.width,height:rect.height,left:rect.left-column.left,right:rect.right-column.left,
+    const area=el.closest("[data-wide]")?.getBoundingClientRect() ?? column;
+    boxes.push({...common,width:rect.width,height:rect.height,left:rect.left-area.left,right:rect.right-area.right+column.width,
       natural:el instanceof HTMLImageElement ? el.naturalWidth : undefined,
       requested:el instanceof HTMLImageElement && el.width ? Number(el.getAttribute("width")) : undefined,
       scale:el.matches(".katex-display") ? parseFloat(el.style.zoom) : undefined,

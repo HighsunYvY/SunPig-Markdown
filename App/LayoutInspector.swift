@@ -198,6 +198,24 @@ private struct LayoutInspector: View {
                 Text("横向").tag(true)
             }.pickerStyle(.segmented)
         }
+        Section("智能分页") {
+            Picker("排版策略", selection: $settings.format.pagination) {
+                Text("均衡排版").tag(LayoutStrategy.balanced)
+                Text("紧凑排版").tag(LayoutStrategy.compact)
+                Text("学术严谨").tag(LayoutStrategy.strict)
+                Text("出版精排").tag(LayoutStrategy.publication)
+            }
+            Picker("跨页段落两端", selection: $settings.format.paragraphLines) {
+                Text("跟随策略").tag(0)
+                Text("至少两行").tag(2)
+                Text("至少三行").tag(3)
+            }
+            Toggle("同节图文浮动", isOn: $settings.format.floating)
+            Toggle("均衡相邻页面", isOn: $settings.format.balancing)
+            Toggle("超宽内容自动横排", isOn: $settings.format.horizontalPages)
+                .disabled(settings.format.landscape)
+            Toggle("脚注置于引用页底", isOn: $settings.format.bottomNotes)
+        }
         Section {
             HStack(spacing: 18) {
                 margin("上", \.top)
@@ -318,10 +336,15 @@ private struct LayoutInspector: View {
             Toggle("首页隐藏页码", isOn: $settings.format.hideFirst)
         }
         Section {
-            Toggle("压缩大图", isOn: $settings.format.compress)
+            Picker("图片质量", selection: $settings.format.quality) {
+                Text("原始").tag(0)
+                Text("轻量 · 150 ppi").tag(150)
+                Text("标准 · 192 ppi").tag(192)
+                Text("印刷 · 300 ppi").tag(300)
+            }
         } footer: {
             VStack(alignment: .leading, spacing: 14) {
-                Text("默认保留原图。开启后，大幅位图按约 192 dpi 输出，PDF 预览同步更新。矢量图表保持清晰。")
+                Text("默认保留原图。印刷模式按 450 ppi 处理大幅 PNG。小图不放大，矢量图表保持原样。")
                 Button {
                     GeneralSettingsWindow.shared.present(nil)
                 } label: {

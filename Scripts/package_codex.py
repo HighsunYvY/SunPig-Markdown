@@ -12,7 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.1.0"  # Version of the skills, independent of the macOS bundle.
+VERSION = "1.2.0"  # Version of the skills, independent of the macOS bundle.
 NAME = "sunpig"
 MARKET = "sunpig-local"
 SOURCES = {

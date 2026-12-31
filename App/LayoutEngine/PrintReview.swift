@@ -28,6 +28,7 @@ struct PrintReview: Decodable {
             for error in el.errors {
                 switch error {
                 case "image": warn("图片以文字替代，请检查路径")
+                case "smallChart": warn("图表文字小于 8 磅，建议拆分图表或减少标签")
                 case "chart": warn("图表未生成，此处仅保留占位提示")
                 case "diagram": warn("图解将以源码显示，请检查 Mermaid 语法")
                 case "formula": warn("公式将以源码显示")

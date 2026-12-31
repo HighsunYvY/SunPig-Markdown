@@ -214,6 +214,17 @@ struct ChartWrapping:Decodable {
                 end = text.index(after:end)
             }
             guard end > text.startIndex && end < text.endIndex else { throw error }
+            // Keep a sample number together when it fits on the next line.
+            if text[end].isNumber {
+                var start = end
+                while start > text.startIndex && text[text.index(before:start)].isNumber {
+                    start = text.index(before:start)
+                }
+                if start > text.startIndex && start < end &&
+                    item.width - widths[text[..<start].unicodeScalars.count-1] <= room {
+                    end = start
+                }
+            }
             return Part(line:String(text[..<end]),rest:String(text[end...]))
         }
     }
