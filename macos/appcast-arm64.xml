@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>SunPig Markdown</title>
+    <sparkle:bundleIdentifier>app.sunpig.markdown</sparkle:bundleIdentifier>
+    <link>https://github.com/HighsunYvY/SunPig-Markdown/releases</link>
+    <item>
+      <title>SunPig Markdown 26K7EB</title>
+      <pubDate>Thu, 31 Dec 2026 06:23:44 +0000</pubDate>
+      <sparkle:version>6</sparkle:version>
+      <sparkle:shortVersionString>26K7EB</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <description sparkle:descriptionFormat="html">&lt;meta name="color-scheme" content="light dark"&gt;&lt;style&gt;body{font:13px/1.6 -apple-system,sans-serif;margin:12px 15px}h3{font-size:14px;margin:16px 0 6px}p,ul{margin:0 0 9px}ul{padding-left:19px}li{margin:0 0 6px}body&gt;:first-child{margin-top:0}&lt;/style&gt;&lt;p&gt;适用于配备 Apple 芯片的 Mac，要求 macOS 26 或更高版本。系统版本 26.6.0，构建号 6，随附 SunPig Codex 1.2.0。&lt;/p&gt;&lt;h3&gt;安装与更新&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;首次安装或从旧版、Preview 迁移，请下载 SunPig-Markdown-26K7EB-arm64.dmg，退出旧版，将应用拖入「应用程序」后打开。&lt;/li&gt;&lt;li&gt;应用采用本机临时签名，尚无 Apple Developer ID 签名和公证。首次打开前请核对下载来源与校验值。&lt;/li&gt;&lt;li&gt;在 SunPig Markdown 菜单选择「检查更新…」。自动检查默认关闭。后续更新由 Sparkle 校验签名，安装前会请你确认。&lt;/li&gt;&lt;li&gt;Windows 版独立更新，继续使用 windows-26K7EA 的安装包。&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;写作与科学图表&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;工具栏可直接开关右侧预览，保留文件或大纲侧栏。在版式菜单分别选择 PDF 样式和预览方式。&lt;/li&gt;&lt;li&gt;在图表工具栏切换海盐珊瑚与蓝粉渐变。编辑、阅读与导出沿用同一配色，原始数据保持不变。&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;PDF 排版&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;Original 和 Academic 共用四种分页策略。可调整跨页段落的最少行数、同节图文浮动和相邻页面的留白。&lt;/li&gt;&lt;li&gt;宽表和图表可单独横排，后续正文恢复纵向。脚注可优先放在首次引用页底，复杂脚注保留在文末。&lt;/li&gt;&lt;li&gt;图片质量提供原始、轻量、标准与印刷四档。导出前可在分页预览中核对效果。&lt;/li&gt;&lt;/ul&gt;&lt;h3&gt;Codex 技能&lt;/h3&gt;&lt;ul&gt;&lt;li&gt;打开「Codex 集成…」安装或更新文稿与科学图表两项技能。新版支持生成智能分页预设、设置图表配色和核验数据。&lt;/li&gt;&lt;li&gt;单独使用插件时，下载 SunPig-Codex-1.2.0.zip。两种安装方式任选一种。&lt;/li&gt;&lt;/ul&gt;</description>
+      <enclosure url="https://github.com/HighsunYvY/SunPig-Markdown/releases/download/26K7EB/SunPig-Markdown-26K7EB-arm64.zip" type="application/octet-stream" length="6447813" sparkle:edSignature="GWjJoB0p4HS5VmX3Txvdq1zHnlQx5scQjENSly93vdTbT0VvFE8syhJRK3+MPiV05l2M/7cs/Es/p6O8LHRmDA=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: YjhJhXr2X3wx9xSRNro6kEfslFFcL77qMLXNk0CvLGdT9Lp9KmqrAzWmzN9lfryzh+JM2Uzejwfon5B3tgbnCw==
+length: 3510
+-->
